@@ -58,6 +58,12 @@ https://tailremote.com/SKILL.md 를 읽고 이 컴퓨터에 TailRemote를 설치
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [포터블 .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 미러](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.30 MB) · [지원 매트릭스](../../linux/README.md) |
 
+> 이 fork의 Ubuntu/Debian CI 패키지 버전은 `2.4.0-x11.29+ubuntu24.04`로 `x11.28`보다 높아 업그레이드 설치할 수 있습니다. [CI Checks workflow](https://github.com/nova-boop/tailremote-custom/actions/workflows/ci-checks.yml)에서 `linux-deb-*-ci` 아티팩트를 다운로드하세요.
+
+### Fork 추가 기능 및 사용 안내
+
+이 fork에는 Linux X11 화면 캡처와 입력, WebRTC UDP 포트 범위 및 알리는 ICE 주소 설정, `tailremote up --autostart` 지속 실행, 브라우저 파일 전송, 지원되는 가상 디스플레이에서 모바일 뷰포트에 맞춘 해상도가 추가되었습니다. 명령, 방화벽 설정 및 문제 해결은 [Linux 설정 가이드](../../linux/README.md)와 [자동 시작 및 XFCE 키보드 안내](../../docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md)를 참고하세요.
+
 1. **호스트 설치** - macOS는 **TailRemote.app**을 `/Applications`로 옮긴 뒤 **화면 기록** 및 **손쉬운 사용** 권한을 허용하고, Windows는 단일 설치 파일을 실행합니다([windows/README.md](../../windows/README.md) 참고). Linux (Wayland)에서는 `.pkg.tar.zst` 또는 `.deb` 패키지를 설치한 뒤 `tailremote-host.service`를 활성화합니다(전체 지원 매트릭스는 [linux/README.md](../../linux/README.md) 참고).
 2. **HTTPS 인증서 활성화** - [Tailscale 관리 콘솔](https://login.tailscale.com/admin/dns)에서 HTTPS 인증서를 켜거나, 로컬 LAN·Headscale·NetBird·ZeroTier·자체 WireGuard 환경에서는 **LAN / VPN** 모드로 전환하세요.
 3. **연결** - 아무 브라우저에서 `https://<your-machine>.ts.net:7443`을 열거나 TailRemote 창의 QR 코드를 스캔하세요. TailRemote 뷰어 앱은 필요 없습니다(Tailscale 모드에서는 기기가 tailnet에 연결되어 있어야 하며 LAN / VPN 모드에서는 바로 열 수 있습니다).

@@ -4,6 +4,10 @@ Native C11 Linux host with Wayland capture/input and an X11 preview path, PipeWi
 
 ## Install
 
+The fork CI `.deb` package version is `2.4.0-x11.29+ubuntu24.04`, newer than `x11.28` for in-place upgrades. Download the `linux-deb-*-ci` artifact from the [CI Checks workflow](https://github.com/nova-boop/tailremote-custom/actions/workflows/ci-checks.yml).
+
+This fork includes X11 desktop capture and input, `--udp-port-range` and `--webrtc-address` options, `--autostart` for saving the current command in a user service, browser file transfer, and mobile viewport matching on supported virtual displays. See the [autostart and XFCE keyboard guide](../docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md) for startup, login-session, keyboard, and service commands.
+
 - **Arch Linux / Omarchy (x86_64):**
   ```sh
   sudo pacman -U tailremote-*.pkg.tar.zst

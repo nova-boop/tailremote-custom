@@ -58,6 +58,12 @@ https://tailremote.com/SKILL.md を読んで、このマシンに TailRemote を
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [ポータブル .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 ミラー](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.30 MB) · [対応マトリクス](../../linux/README.md) |
 
+> この fork の Ubuntu/Debian CI パッケージは `2.4.0-x11.29+ubuntu24.04` です。`x11.28` より新しいため上書きアップグレードできます。[CI Checks workflow](https://github.com/nova-boop/tailremote-custom/actions/workflows/ci-checks.yml) から `linux-deb-*-ci` artifact をダウンロードしてください。
+
+### Fork の追加機能と使い方
+
+この fork では Linux X11 の画面キャプチャと入力、WebRTC の UDP ポート範囲と通知する ICE アドレスの設定、`tailremote up --autostart` による常時起動、ブラウザーのファイル転送、対応する仮想ディスプレイでのモバイル表示領域に合わせた解像度を追加しています。コマンド、ファイアウォール、トラブルシューティングは [Linux 設定ガイド](../../linux/README.md) と [自動起動・XFCE キーボードガイド](../../docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md) を参照してください。
+
 1. **ホストを導入** - macOS では **TailRemote.app** を `/Applications` にドラッグして**画面収録**と**アクセシビリティ**を許可します。Windows では単一ファイルインストーラを実行します（詳細は [windows/README.md](../../windows/README.md)）。Linux (Wayland) では `.pkg.tar.zst` または `.deb` パッケージをインストールして `tailremote-host.service` を有効化します（対応マトリクス全文は [linux/README.md](../../linux/README.md) を参照）。
 2. **HTTPS 証明書を有効化** - [Tailscale 管理コンソール](https://login.tailscale.com/admin/dns) で HTTPS 証明書を有効にするか、TailRemote を **LAN / VPN** モードへ切り替えます（ローカル LAN、Headscale、NetBird、ZeroTier、カスタム WireGuard 対応）。
 3. **接続** - 任意のブラウザで `https://<your-machine>.ts.net:7443` を開くか、TailRemote ウィンドウの QR コードを読み取ります。TailRemote ビューアアプリは不要です（Tailscale モードでは閲覧端末が tailnet に接続済みである必要があり、LAN / VPN モードではそのまま開けます）。

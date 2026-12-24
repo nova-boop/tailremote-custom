@@ -58,6 +58,12 @@
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [便携版 .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 镜像](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.30 MB) · [支持矩阵](../../linux/README.md) |
 
+> 此 fork 的 Ubuntu/Debian CI 安装包版本为 `2.4.0-x11.29+ubuntu24.04`，高于 `x11.28`，可用于覆盖升级。请从 [CI Checks 工作流](https://github.com/nova-boop/tailremote-custom/actions/workflows/ci-checks.yml) 下载 `linux-deb-*-ci` artifact。
+
+### Fork 新增功能与使用帮助
+
+此 fork 增加了 Linux X11 桌面捕获与键鼠输入、可配置 WebRTC UDP 端口范围和对外通告地址、`tailremote up --autostart` 持久化启动、浏览器文件传输，以及受支持虚拟显示器的手机视口分辨率匹配。请查看 [Linux 支持与配置说明](../../linux/README.md) 和 [Linux 自启动与 XFCE 键盘说明](../../docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md)，了解配置命令、防火墙设置和故障排查。
+
 1. **安装被控端**：macOS 将 **TailRemote.app** 拖入 `/Applications` 并授予**屏幕录制**与**辅助功能**权限；Windows 运行单文件安装程序（详见 [windows/README.md](../../windows/README.md)）；Linux (Wayland) 安装 `.pkg.tar.zst` 或 `.deb` 包并启用 `tailremote-host.service`（完整支持矩阵见 [linux/README.md](../../linux/README.md)）。
 2. **开启 HTTPS 证书**：在 [Tailscale 控制台](https://login.tailscale.com/admin/dns) 开启 HTTPS 证书；或切换为**局域网 / VPN** 模式，兼容本地局域网、Headscale、NetBird、ZeroTier 或自建 WireGuard。
 3. **打开即连**：在任意浏览器访问 `https://<你的主机名>.ts.net:7443`，或直接扫描 TailRemote 窗口中的二维码；无需安装 TailRemote 控制端（Tailscale 模式需控制设备已接入 tailnet，局域网 / VPN 模式直接打开）。

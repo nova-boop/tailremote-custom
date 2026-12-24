@@ -72,6 +72,12 @@ Or, if you prefer the traditional way:
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.30 MB) · [Support Matrix](linux/README.md) |
 
+> The fork's Ubuntu/Debian CI packages use version `2.4.0-x11.29+ubuntu24.04` so they upgrade over `x11.28`. Download the `linux-deb-*-ci` artifact from the [CI Checks workflow](https://github.com/nova-boop/tailremote-custom/actions/workflows/ci-checks.yml).
+
+### Fork additions and usage
+
+This fork adds Linux X11 desktop capture and input, configurable WebRTC UDP port ranges and advertised ICE addresses, persistent startup through `tailremote up --autostart`, browser file transfer, and mobile viewport matched resolution for supported virtual displays. See the [Linux support and configuration guide](linux/README.md) and the [Linux autostart and XFCE keyboard guide](docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md) for setup, commands, firewall notes, and troubleshooting.
+
 1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Linux (Wayland), install the `.pkg.tar.zst` or `.deb` package and enable `tailremote-host.service` (see [linux/README.md](linux/README.md) for the full support matrix).
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
 3. **Connect** by opening `https://<your-machine>.ts.net:7443` in any browser or scanning the QR code in TailRemote - no TailRemote viewer app needed (in Tailscale mode, your viewing device needs tailnet access; in LAN / VPN mode, open directly).

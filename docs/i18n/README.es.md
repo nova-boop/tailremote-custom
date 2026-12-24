@@ -58,6 +58,12 @@ O, si prefieres el método tradicional:
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0,53 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [Réplica R2](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0,30 MB) · [Matriz de soporte](../../linux/README.md) |
 
+> Los paquetes CI de Ubuntu/Debian de este fork usan `2.4.0-x11.29+ubuntu24.04`, por lo que actualizan `x11.28`. Descarga el artefacto `linux-deb-*-ci` del [workflow CI Checks](https://github.com/nova-boop/tailremote-custom/actions/workflows/ci-checks.yml).
+
+### Funciones añadidas y guía de uso del fork
+
+Este fork añade captura e entrada de escritorio Linux X11, rangos de puertos UDP WebRTC y direcciones ICE anunciadas configurables, inicio persistente con `tailremote up --autostart`, transferencia de archivos desde el navegador y ajuste de resolución al área visible del móvil para pantallas virtuales compatibles. Consulta la [guía de configuración de Linux](../../linux/README.md) y la [guía de inicio automático y teclado XFCE](../../docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md) para ver comandos, firewall y solución de problemas.
+
 1. **Instala el host** en el equipo que quieres controlar - en macOS, arrastra **TailRemote.app** a `/Applications` y concede permisos de **Grabación de pantalla** y **Accesibilidad**; en Windows, ejecuta el instalador de archivo único (ver [windows/README.md](../../windows/README.md)); en Linux (Wayland), instala el paquete `.pkg.tar.zst` o `.deb` y activa `tailremote-host.service` (consulta [linux/README.md](../../linux/README.md) para ver la matriz de soporte completa).
 2. **Activa HTTPS Certificates** en tu [Consola de Tailscale](https://login.tailscale.com/admin/dns) - o cambia TailRemote al modo **LAN / VPN** para redes locales, Headscale, NetBird, ZeroTier o WireGuard propio.
 3. **Conéctate** abriendo `https://<your-machine>.ts.net:7443` en cualquier navegador o escaneando el código QR en TailRemote - sin instalar visor de TailRemote (en modo Tailscale, el dispositivo debe estar en tu tailnet; en modo LAN / VPN, abre el enlace directamente).
