@@ -29,6 +29,10 @@ concurrency:
   group: ci-checks-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Keep CI packages installable over the latest x11.28 Ubuntu build.
+  TAILREMOTE_VERSION: '2.4.0-x11.29+ubuntu24.04'
+
 jobs:
   changes:
     name: Detect Changed Paths
@@ -199,7 +203,7 @@ jobs:
 
       - name: Build and test Linux host
         run: |
-          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
 
@@ -268,17 +272,17 @@ jobs:
           ldd build-linux/tailremote
           ./linux/packaging/deb/build-deb.sh \
             --binary build-linux/tailremote \
-            --version 0.0.0-ci \
+            --version "${TAILREMOTE_VERSION}" \
             --arch "${{ matrix.arch }}" \
             --out-dir dist
-          DEB="dist/tailremote_0.0.0-ci_${{ matrix.arch }}.deb"
+          DEB="dist/tailremote_${TAILREMOTE_VERSION}_${{ matrix.arch }}.deb"
           dpkg-deb --info "$DEB"
           dpkg-deb --contents "$DEB"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-deb-${{ matrix.arch }}-ci
-          path: dist/tailremote_0.0.0-ci_${{ matrix.arch }}.deb
+          path: dist/tailremote_${{ env.TAILREMOTE_VERSION }}_${{ matrix.arch }}.deb
           if-no-files-found: error
 
   macos-build:
