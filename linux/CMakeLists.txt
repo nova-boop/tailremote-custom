@@ -33,6 +33,7 @@ find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SYSTEMD QUIET IMPORTED_TARGET libsystemd)
 pkg_check_modules(LIBEI QUIET IMPORTED_TARGET libei-1.0>=1.1)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xrandr xtst xfixes)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -143,6 +144,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_transfer.c
   src/host/tr_update.c
   src/capture/tr_capture_hypr.c
+  src/capture/tr_capture_x11.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_sway.c
   src/capture/tr_capture_wayland.c
@@ -236,6 +238,10 @@ target_link_libraries(tailremote PRIVATE
   pthread
   m
 )
+if(X11_FOUND)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::X11)
+endif()
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)

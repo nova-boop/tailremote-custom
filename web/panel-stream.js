@@ -68,6 +68,7 @@ export function renderStreamPanel({
   codecName,
   preference,
   setDataSaver,
+  setMaxBitrate,
   refreshHud,
   subscribeRtcStats,
   getLatestRtcStats,
@@ -91,6 +92,44 @@ export function renderStreamPanel({
     if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
   };
   content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+  selectField(content, t('panel.maxBitrate'), [
+    ['auto', t('panel.auto')], ['1', '1 Mbps'], ['2', '2 Mbps'], ['3', '3 Mbps'],
+    ['4', '4 Mbps'], ['6', '6 Mbps'], ['8', '8 Mbps'], ['12', '12 Mbps'],
+    ['20', '20 Mbps'], ['30', '30 Mbps'], ['50', '50 Mbps'],
+  ], prefs.maxBitrateMbps == null ? (prefs.dataSaver ? '3' : 'auto') : String(prefs.maxBitrateMbps), (value) => {
+    setMaxBitrate(value === 'auto' ? null : Number(value));
+  });
+  selectField(content, t('panel.nvencPreset'), [
+    ['1', 'P1 · 最快'], ['2', 'P2'], ['3', 'P3'], ['4', 'P4 · 均衡'],
+    ['5', 'P5'], ['6', 'P6 · 更清晰'], ['7', 'P7 · 最清晰'],
+  ], String(prefs.nvencPreset || 1), (value) => {
+    const currentPrefs = getPrefs();
+    if (!currentPrefs) return;
+    currentPrefs.nvencPreset = Number(value);
+    save();
+    closePanel();
+    location.reload();
+  });
+  const chromaRow = selectField(content, t('panel.hevcChroma'), [
+    ['0', '4:2:0 · 8-bit'], ['1', '4:4:4 · 8-bit'], ['2', '4:2:0 · 10-bit'],
+  ], String(prefs.hevcChromaMode || 0), (value) => {
+    const currentPrefs = getPrefs();
+    if (!currentPrefs) return;
+    currentPrefs.hevcChromaMode = Number(value);
+    save();
+    closePanel();
+    location.reload();
+  });
+  const chromaSelect = chromaRow.querySelector('select');
+  const hevcCaps = globalThis.RTCRtpReceiver?.getCapabilities?.('video')?.codecs || [];
+  const hasHevcProfile = (profile) => hevcCaps.some((codec) => {
+    if (String(codec.mimeType).toLowerCase() !== 'video/h265') return false;
+    const match = String(codec.sdpFmtpLine || '').match(/(?:^|;)\s*profile-id=(\d+)(?:;|$)/i);
+    return (match?.[1] || '1') === String(profile);
+  });
+  chromaSelect.options[1].disabled = !hasHevcProfile(4);
+  chromaSelect.options[2].disabled = !hasHevcProfile(2);
+  content.append(el('p', t('panel.hevcChromaDesc'), 'sub'));
   segmentedField(
     content,
     t('panel.statsHud'),
@@ -262,6 +301,13 @@ export function renderStreamPanel({
           'framesEncoded',
           previousSender,
         ) || 'Waiting for encoder…';
+      if (record.encoderImplementation?.startsWith('nvenc')) {
+        sender.textContent += ` · P${record.nvencPresetEffective || '?'}${record.nvencPresetFallback ? ` (requested P${record.nvencPresetRequested})` : ''}`;
+        sender.textContent += ` · ${record.chromaFormat || 'chroma unknown'} ${record.bitDepth || '?'}-bit`;
+        const requestedMode = ['4:2:0 8-bit', '4:4:4 8-bit', '4:2:0 10-bit'][record.hevcChromaModeRequested];
+        if (requestedMode) sender.textContent += ` (requested ${requestedMode})`;
+        if (record.hevcChromaFallback) sender.textContent += ' · chroma fallback';
+      }
       lastNetworkPath = record.networkPath || '';
       renderNetwork();
       previousSender = record;

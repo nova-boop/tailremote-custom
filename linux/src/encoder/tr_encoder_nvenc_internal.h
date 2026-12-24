@@ -46,6 +46,11 @@ typedef struct tr_nvenc_ctx {
     uint32_t        height;
     uint32_t        fps;
     uint32_t        bitrate_bps;
+    uint8_t         preset_requested;
+    uint8_t         preset_effective;
+    uint8_t         chroma_mode_effective;
+    bool            preset_fallback;
+    bool            chroma_fallback;
     char            backend_tag[24];
 
     NV_ENC_CONFIG            enc_cfg;

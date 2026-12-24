@@ -300,6 +300,19 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         return NULL;
     }
 
+    if (getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
+        in->x11_display = XOpenDisplay(NULL);
+        if (!in->x11_display) {
+            pthread_mutex_destroy(&in->lock);
+            free(in);
+            return NULL;
+        }
+        in->x11_mode = true;
+        in->x11_width = DisplayWidth(in->x11_display, DefaultScreen(in->x11_display));
+        in->x11_height = DisplayHeight(in->x11_display, DefaultScreen(in->x11_display));
+        return in;
+    }
+
     in->display = wl_display_connect(NULL);
     if (!in->display) {
         pthread_mutex_destroy(&in->lock);
@@ -393,6 +406,13 @@ void tr_input_destroy(tr_input_t *in) {
 
     tr_input_release_all(in);
 
+    if (in->x11_mode) {
+        XCloseDisplay(in->x11_display);
+        pthread_mutex_destroy(&in->lock);
+        free(in);
+        return;
+    }
+
     pthread_mutex_lock(&in->lock);
     if (in->idle_inhibitor) {
         zwp_idle_inhibitor_v1_destroy(in->idle_inhibitor);
@@ -468,6 +488,15 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     if (norm_y < 0.0) norm_y = 0.0;
     if (norm_y > 1.0) norm_y = 1.0;
 
+    if (in->x11_mode) {
+        pthread_mutex_lock(&in->lock);
+        XTestFakeMotionEvent(in->x11_display, DefaultScreen(in->x11_display),
+            (int)(norm_x * (in->x11_width - 1)), (int)(norm_y * (in->x11_height - 1)), CurrentTime);
+        XFlush(in->x11_display);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
+
     const uint32_t x = (uint32_t)(norm_x * 65535.0 + 0.5);
     const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
 
@@ -490,6 +519,16 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
 
     const uint32_t code = dom_button_to_evdev(button_index);
     if (code == 0) {
+        return;
+    }
+
+    if (in->x11_mode) {
+        unsigned int xbutton = button_index == 0 ? 1u : button_index == 1 ? 2u :
+                               button_index == 2 ? 3u : button_index + 1u;
+        pthread_mutex_lock(&in->lock);
+        XTestFakeButtonEvent(in->x11_display, xbutton, down ? True : False, CurrentTime);
+        XFlush(in->x11_display);
+        pthread_mutex_unlock(&in->lock);
         return;
     }
 
@@ -530,6 +569,29 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dx >  10000.0) dx =  10000.0;
     if (dy < -10000.0) dy = -10000.0;
     if (dy >  10000.0) dy =  10000.0;
+
+    if (in->x11_mode) {
+        pthread_mutex_lock(&in->lock);
+        in->x11_wheel_y = fmax(-2000.0, fmin(2000.0, in->x11_wheel_y + dy));
+        in->x11_wheel_x = fmax(-2000.0, fmin(2000.0, in->x11_wheel_x + dx));
+        const int vertical_steps = (int)trunc(in->x11_wheel_y / 100.0);
+        const int horizontal_steps = (int)trunc(in->x11_wheel_x / 100.0);
+        in->x11_wheel_y -= (double)vertical_steps * 100.0;
+        in->x11_wheel_x -= (double)horizontal_steps * 100.0;
+        const unsigned int vertical_button = vertical_steps < 0 ? 4u : 5u;
+        const unsigned int horizontal_button = horizontal_steps < 0 ? 6u : 7u;
+        for (int i = 0; i < abs(vertical_steps); ++i) {
+            XTestFakeButtonEvent(in->x11_display, vertical_button, True, CurrentTime);
+            XTestFakeButtonEvent(in->x11_display, vertical_button, False, CurrentTime);
+        }
+        for (int i = 0; i < abs(horizontal_steps); ++i) {
+            XTestFakeButtonEvent(in->x11_display, horizontal_button, True, CurrentTime);
+            XTestFakeButtonEvent(in->x11_display, horizontal_button, False, CurrentTime);
+        }
+        XFlush(in->x11_display);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
 
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, false);
@@ -613,6 +675,15 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
 
 void tr_input_release_all(tr_input_t *in) {
     if (!in) {
+        return;
+    }
+
+    if (in->x11_mode) {
+        pthread_mutex_lock(&in->lock);
+        for (unsigned int b = 1; b <= 7; ++b) XTestFakeButtonEvent(in->x11_display, b, False, CurrentTime);
+        for (unsigned int k = 8; k < 256; ++k) XTestFakeKeyEvent(in->x11_display, k, False, CurrentTime);
+        XFlush(in->x11_display);
+        pthread_mutex_unlock(&in->lock);
         return;
     }
 

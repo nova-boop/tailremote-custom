@@ -151,7 +151,9 @@ static void auth_clear_all_failures_locked(tr_host_t *host) {
 
 static bool host_is_streaming(const tailhttp_req_t *req, void *userdata) {
     (void)userdata;
-    return strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/files/upload") == 0;
+    return strcmp(req->method, "POST") == 0 &&
+           (strcmp(req->path, "/api/files/upload") == 0 ||
+            strcmp(req->path, "/api/files/remote-upload") == 0);
 }
 
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
@@ -585,6 +587,12 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
 
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/files/download") == 0) {
         tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
+        return;
+    }
+
+    if (strncmp(req->path, "/api/files/remote-", 18) == 0 &&
+        (strcmp(req->method, "GET") == 0 || strcmp(req->method, "POST") == 0)) {
+        tr_host_handle_remote_files(host, conn, req);
         return;
     }
 

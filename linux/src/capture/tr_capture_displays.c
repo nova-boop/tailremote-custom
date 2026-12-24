@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "capture/tr_capture_x11.h"
 #include "tr_json.h"
 #include "util/tr_hypr.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
@@ -384,6 +385,10 @@ cleanup:
 int tr_capture_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) {
         return -1;
+    }
+    if (getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
+        int xn = tr_capture_x11_list_displays(out, max_out);
+        if (xn >= 0) return xn;
     }
     if (has_hyprland_sig()) {
         int n = list_displays_hypr(out, max_out);

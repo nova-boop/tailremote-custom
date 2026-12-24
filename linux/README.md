@@ -1,6 +1,6 @@
 # Linux host
 
-Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, hardware HEVC/H.264 encoding (NVENC, VA-API, and x264/OpenH264 software fallback), native Wayland Hub UI, clipboard sync (`wl-clipboard`), sleep inhibit, Wake-on-LAN, and in-app updates.
+Native C11 Linux host with Wayland capture/input and an X11 preview path, PipeWire audio, hardware HEVC/H.264 encoding (NVENC, VA-API, and x264/OpenH264 software fallback), native Wayland Hub UI, clipboard sync, sleep inhibit, Wake-on-LAN, and in-app updates.
 
 ## Install
 
@@ -14,6 +14,10 @@ Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, h
   sudo apt install ./tailremote*amd64.deb   # or tailremote*arm64.deb
   systemctl --user enable --now tailremote-host.service
   ```
+
+For saved CLI arguments and user-service autostart, see [Linux autostart and XFCE notes](../docs/LINUX-AUTOSTART-XFCE-KEYBOARD.md). Linux does not currently provide a system service for accessing the X11 greeter before a user logs in.
+
+The WebRTC media socket is allocated from UDP ports `20000-20100` by default. Restrict or change this range with `tailremote up --udp-port-range 40000-40019`; each concurrent session reserves one port from the range. If all ports are occupied, new sessions fail to start. Permit the selected UDP range from trusted viewers through host firewalls. When viewers cannot route to an automatically advertised host address, set an address reachable by them with `--webrtc-address 192.168.0.109`; this changes SDP ICE candidates and does not configure router forwarding or firewall rules.
 
 Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect.
 
@@ -41,10 +45,19 @@ May work via standard Wayland protocols, without per-compositor guarantees:
 - Other Wayland compositors implementing `xdg-desktop-portal` (`ScreenCast` + `RemoteDesktop`) + PipeWire, or standard `wlroots` screencopy / virtual-pointer / virtual-keyboard protocols (e.g. Niri, River, COSMIC).
 - Other Linux distributions (e.g. Fedora, NixOS, openSUSE) built from source with CMake + Ninja.
 
+### X11 Preview
+
+- Cinnamon and other X11 sessions use XRandR output enumeration, XGetImage capture, and XTest pointer/keyboard injection.
+- X11 capture currently uses CPU readback and does not support virtual displays. `--headless` requires Hyprland, Sway, or an active GNOME/KDE desktop portal; it cannot create an X11 display or a desktop session on a bare Ubuntu Server install. Clipboard uses `xclip` on X11 and `wl-clipboard` on Wayland; the native control panel still uses the existing Wayland path.
+- Validate the preview on the target desktop before relying on it for unattended access. The Linux host currently requires a logged-in X11 graphical session; there is no system service for capturing a pre-login LightDM greeter.
+
+## Mobile viewer resolution
+
+On phones, TailRemote automatically matches an available virtual display to the browser viewport when connecting, then updates it after fullscreen or orientation changes. This may briefly renegotiate the stream. Physical displays are not automatically changed; they use the viewer's Fit scaling mode. Virtual display support depends on the host platform and compositor; X11 does not currently provide a virtual display.
+
 ### Not Supported
 
-- **X11 sessions** (Wayland only).
-- Legacy distributions without PipeWire and `xdg-desktop-portal`.
+- Legacy distributions without PipeWire and `xdg-desktop-portal` for Wayland sessions.
 
 ## Requesting New Distros or Compositors
 
@@ -52,7 +65,7 @@ To keep issues organized, please upvote or comment on the pinned **[Linux Suppor
 
 ## Build from source
 
-Requires CMake 3.20+, Ninja, pkg-config, a C11 compiler, Wayland development headers (`wayland-protocols`), and OpenSSL (`libssl-dev` / `openssl`). Install PipeWire (`libpipewire-0.3-dev`) for audio/portal capture and `libsystemd` (`libsystemd-dev`) for `xdg-desktop-portal` support, plus `libei` (`libei-dev`) for virtual display input (`libxkbcommon` and `wl-clipboard` are runtime dependencies):
+Requires CMake 3.20+, Ninja, pkg-config, a C11 compiler, Wayland development headers (`wayland-protocols`), X11 development libraries (`libx11-dev`, `libxrandr-dev`, `libxtst-dev`, `libxfixes-dev`), and OpenSSL (`libssl-dev` / `openssl`). Install PipeWire (`libpipewire-0.3-dev`) for audio/portal capture and `libsystemd` (`libsystemd-dev`) for `xdg-desktop-portal` support, plus `libei` (`libei-dev`) for virtual display input (`libxkbcommon`, `xclip`, and `wl-clipboard` are runtime dependencies):
 
 ```sh
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release

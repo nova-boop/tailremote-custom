@@ -1,5 +1,31 @@
 #include "session/support.h"
 
+static void test_udp_port_range(void)
+{
+    tailrtc_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.udp_port_min = 41000u;
+    cfg.udp_port_max = 41003u;
+
+    tailrtc_t *sessions[4] = {0};
+    for (size_t i = 0; i < 4; ++i) {
+        sessions[i] = tailrtc_create(&cfg);
+        CHECK(sessions[i] != NULL);
+        uint16_t port = tailrtc_local_port(sessions[i]);
+        CHECK(port >= cfg.udp_port_min && port <= cfg.udp_port_max);
+        for (size_t j = 0; j < i; ++j) {
+            CHECK(tailrtc_local_port(sessions[j]) != port);
+        }
+    }
+    tailrtc_t *exhausted = tailrtc_create(&cfg);
+    CHECK(exhausted == NULL);
+    for (size_t i = 0; i < 4; ++i) tailrtc_destroy(sessions[i]);
+
+    cfg.udp_port_min = 41010u;
+    cfg.udp_port_max = 41009u;
+    CHECK(tailrtc_create(&cfg) == NULL);
+}
+
 static void run_session_scenario(int destroy_inside_callback)
 {
     session_cb_state_t cb_state;
@@ -493,6 +519,8 @@ int main(void)
     CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
 #endif
     CHECK(tailrtc_srtp_global_init() == 0);
+
+    test_udp_port_range();
 
     /* Scenario 1: Normal teardown after peer DTLS close_notify + PLI + oversized DTLS guard */
     run_session_scenario(0);

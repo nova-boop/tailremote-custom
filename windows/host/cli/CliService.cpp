@@ -112,7 +112,16 @@ bool stopWindowsServiceIfRunning(bool& attempted, std::string& errOut) {
 
 } // namespace
 
-int runStart() {
+int runStart(std::optional<bool> launchAtLogin) {
+    if (launchAtLogin) {
+        auto settingsDoc = JsonDoc::parse(*launchAtLogin
+            ? R"({"launchAtLogin":true})"
+            : R"({"launchAtLogin":false})");
+        std::string saveError;
+        if (!settingsDoc.isObject() || !tv::saveSettings(settingsDoc.root(), &saveError)) {
+            return fail(saveError.empty() ? "Could not update Windows login startup." : saveError);
+        }
+    }
     if (auto status = fetchStatus(); status && !status->root().str("url").empty()) {
         ensureTrayRunning();
         return emitStatus(*status, false);

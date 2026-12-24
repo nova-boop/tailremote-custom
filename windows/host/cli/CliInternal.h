@@ -8,6 +8,6 @@ int fail(const std::string& msg);
 std::optional<JsonDoc> fetchStatus();
 int emitStatus(const JsonDoc& statusDoc, bool includePeers);
 int runStatus();
-int runStart();
+int runStart(std::optional<bool> launchAtLogin = std::nullopt);
 int runStop();
 } // namespace tv::cli

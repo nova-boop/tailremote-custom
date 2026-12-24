@@ -21,6 +21,8 @@ typedef struct {
     uint32_t height;
     uint32_t fps;
     uint32_t bitrate_bps;
+    uint8_t nvenc_preset; /* 1..7, only used by NVENC; 0 keeps P1 */
+    uint8_t hevc_chroma_mode; /* 0=4:2:0 8-bit, 1=4:4:4 8-bit, 2=4:2:0 10-bit */
     uint8_t h264_profile_idc; /* 66=Baseline, 77=Main, 100=High */
     uint8_t h264_profile_iop; /* bit 0x80 = constraint_set1_flag */
     int preferred_render_idx; /* >= 128 for /dev/dri/renderD<N>, 0 = auto */
@@ -38,6 +40,14 @@ typedef void (*tr_packet_cb)(const tr_encoded_pkt_t *pkt, void *userdata);
 
 typedef struct tr_encoder tr_encoder_t;
 
+typedef struct {
+    uint8_t preset_requested;
+    uint8_t preset_effective;
+    uint8_t chroma_mode_effective;
+    bool preset_fallback;
+    bool chroma_fallback;
+} tr_encoder_quality_info_t;
+
 /* Create video encoder (auto-selects NVENC, VA-API, or software H.264 fallback). */
 tr_encoder_t *tr_encoder_create(const tr_encoder_cfg_t *cfg,
                                 tr_packet_cb on_pkt, void *userdata);
@@ -53,6 +63,7 @@ const char *tr_encoder_backend_name(const tr_encoder_t *enc);
 
 /* Active codec currently produced by the encoder instance. */
 tr_codec_t tr_encoder_codec(const tr_encoder_t *enc);
+void tr_encoder_quality_info(const tr_encoder_t *enc, tr_encoder_quality_info_t *out);
 
 /* Probe whether a hardware HEVC encoder is available on this machine. */
 bool tr_encoder_supports_hevc(void);

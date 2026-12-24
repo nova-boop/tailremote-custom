@@ -712,8 +712,14 @@ export function installClipboard({
   }
 
   function noteRemoteClipboardAction() {
-    if (!activeSessionKey()) return;
+    const sessKey = activeSessionKey();
+    if (!sessKey) return;
     claimRemoteOwnership();
+    // The key event is sent immediately after this callback. Give the remote
+    // application time to update its system clipboard before reading it.
+    setTimeout(() => {
+      if (activeSessionKey() === sessKey) void scheduleClipboardGet(sessKey);
+    }, 180);
   }
 
   return { activeSessionKey, resetSession, commitDroppedFiles, syncClipboardBeforePaste, noteRemoteClipboardAction, handleRemoteMessage };

@@ -16,6 +16,7 @@ on:
       - 'tailrtc/**'
       - 'linux/**'
       - 'macos/**'
+      - 'windows/**'
       - 'shared/**'
       - '.github/workflows/ci-checks.yml'
       - '.github/workflows/release.yml'
@@ -91,6 +92,12 @@ jobs:
               .github/workflows/ci-checks.yml)
                 set_all_true
                 ;;
+              windows/*)
+                web=true
+                tailrtc=true
+                linux=true
+                macos=true
+                ;;
               web/*|scripts/minify-web*|scripts/minify_web_assets.py)
                 web=true
                 linux=true
@@ -110,9 +117,11 @@ jobs:
                 ;;
               linux/*|tests/linux/test_tailhttp_contract.py)
                 linux=true
+                macos=true
                 ;;
               macos/*|tests/macos/*|.github/workflows/release.yml)
                 macos=true
+                linux=true
                 ;;
             esac
           done <<< "$diff_output"
@@ -186,7 +195,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire libei \
-            curl openssl bzip2 tar python x264 openh264
+            curl openssl bzip2 tar python x264 openh264 libx11 libxrandr libxtst libxfixes libdrm
 
       - name: Build and test Linux host
         run: |
@@ -207,6 +216,19 @@ jobs:
             tailremote test_proc test_tailhttp_guards test_wol test_input_xkb test_update_check test_local_auth test_serve_error_log test_tailscale test_tailscale_proxy_peer test_transfer_sanitize test_vaapi_hevc_geom test_encoder_sw test_portal_pipewire test_sway_displays test_peers_auth test_mdns
           ctest --test-dir build-linux-asan --output-on-failure \
             -R "^(test_proc|test_tailhttp_guards|test_wol|test_input_xkb|test_update_check|test_local_auth|test_serve_error_log|test_tailscale|test_tailscale_proxy_peer|test_transfer_sanitize|test_vaapi_hevc_geom|test_encoder_sw|test_portal_pipewire|test_sway_displays|test_peers_auth|test_mdns)$"
+
+      - name: Package Arch build artifact
+        run: |
+          mkdir -p dist/stage
+          install -Dm755 build-linux/tailremote dist/stage/tailremote
+          cp -a web dist/stage/web
+          tar -C dist/stage -czf dist/tailremote-linux-arch-x86_64-ci.tar.gz tailremote web
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-arch-x86_64-ci
+          path: dist/tailremote-linux-arch-x86_64-ci.tar.gz
+          if-no-files-found: error
 
   build-linux-deb:
     name: Linux Host Build, Tests & .deb (${{ matrix.arch }})
@@ -232,7 +254,8 @@ jobs:
             cmake ninja-build pkg-config \
             libwayland-dev wayland-protocols libpipewire-0.3-dev \
             libssl-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
-            libxkbcommon0 python3 dpkg-dev binutils
+            libxkbcommon0 libx11-dev libxrandr-dev libxtst-dev libxfixes-dev libdrm-dev libgbm-dev \
+            python3 dpkg-dev binutils
 
       - name: Build and test Linux host
         run: |
@@ -251,6 +274,41 @@ jobs:
           DEB="dist/tailremote_0.0.0-ci_${{ matrix.arch }}.deb"
           dpkg-deb --info "$DEB"
           dpkg-deb --contents "$DEB"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-deb-${{ matrix.arch }}-ci
+          path: dist/tailremote_0.0.0-ci_${{ matrix.arch }}.deb
+          if-no-files-found: error
+
+  macos-build:
+    name: macOS App Build (unsigned)
+    needs: changes
+    if: >-
+      needs.changes.outputs.macos == 'true' &&
+      (github.repository != 'LewisOrton/tailremote-dev' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Cache Mbed TLS (macOS)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-build-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Build TailRemote app
+        run: |
+          ./tailrtc/scripts/build_mbedtls_min.sh
+          ./macos/build.sh --release
+          ditto -c -k --sequesterRsrc --keepParent macos/.build/TailRemote.app "$RUNNER_TEMP/TailRemote-${RUNNER_ARCH}-unsigned.zip"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-${{ runner.arch }}-unsigned-ci
+          path: ${{ runner.temp }}/TailRemote-${{ runner.arch }}-unsigned.zip
+          if-no-files-found: error
 
   macos-tests:
     name: macOS HostHTTPServerTests

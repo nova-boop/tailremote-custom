@@ -445,6 +445,19 @@ int tr_capture_start(tr_capture_t *cap) {
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
 
+    if (getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
+        if (tr_capture_x11_init(&cap->x11, cap->display_id, atomic_load(&cap->target_fps),
+                                cap->on_frame, cap->userdata) != 0 ||
+            tr_capture_x11_start(&cap->x11) != 0) {
+            tr_capture_x11_destroy(&cap->x11);
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        cap->use_x11 = true;
+        cap->started = true;
+        return 0;
+    }
+
     if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
         bool want_virtual = tr_portal_virtual_is_id(cap->display_id);
         uint32_t req_w = 0u, req_h = 0u;
@@ -489,6 +502,12 @@ void tr_capture_stop(tr_capture_t *cap) {
     }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
+    if (cap->use_x11) {
+        tr_capture_x11_destroy(&cap->x11);
+        cap->use_x11 = false;
+        cap->started = false;
+        return;
+    }
     if (cap->use_portal) {
         if (cap->pw_cap) {
             tr_capture_pw_destroy(cap->pw_cap);
@@ -535,6 +554,10 @@ void tr_capture_set_fps(tr_capture_t *cap, int fps) {
         return;
     }
     int prev = atomic_exchange(&cap->target_fps, fps);
+    if (cap->use_x11) {
+        atomic_store(&cap->x11.fps, fps);
+        return;
+    }
     if (cap->use_portal) {
         if (cap->pw_cap) {
             tr_capture_pw_set_fps(cap->pw_cap, fps);
@@ -552,6 +575,7 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
         return;
     }
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
+        if (cap->use_x11) return;
         if (cap->use_portal && cap->pw_cap) {
             tr_capture_pw_disable_dmabuf(cap->pw_cap);
             return;
@@ -565,6 +589,7 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->use_x11) return;
     if (cap->use_portal) {
         tr_capture_pw_request_settle(cap->pw_cap);
         return;

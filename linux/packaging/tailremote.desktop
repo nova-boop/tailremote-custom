@@ -2,7 +2,7 @@
 Type=Application
 Name=TailRemote
 Comment=Zero-client remote desktop over Tailscale
-Exec=/usr/bin/tailremote panel
+Exec=/usr/bin/tailremote
 Icon=tailremote
 StartupWMClass=tailremote
 Terminal=false

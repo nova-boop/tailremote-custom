@@ -17,6 +17,9 @@ typedef struct {
     const char *direct_token;   /* Optional pre-set Direct Network token (auto-generated if NULL) */
     bool no_serve;              /* Skip running `tailscale serve` automatically */
     bool allow_local_offer;     /* Allow /api/offer from 127.0.0.1 (for local testing) */
+    uint16_t udp_port_min;      /* Inclusive WebRTC media UDP range (default 20000) */
+    uint16_t udp_port_max;      /* Inclusive WebRTC media UDP range (default 20100) */
+    const char *webrtc_address; /* Optional IP advertised in ICE host candidates */
 } tr_host_config_t;
 
 typedef struct tr_host tr_host_t;

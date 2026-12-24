@@ -1,5 +1,6 @@
 #include "tr_input_keymap.h"
 #include "tr_input_wayland_internal.h"
+#include <X11/keysym.h>
 
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode) {
     if (keycode >= 256) {
@@ -369,6 +370,116 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         return;
     }
 
+    if (in->x11_mode) {
+        const uint32_t evdev = dom_code_to_evdev(dom_code);
+        /* Linux evdev keycodes 1..7 are valid (Escape and Digit1..Digit6). */
+        if (evdev > 0u && evdev + 8u < 256u) {
+            pthread_mutex_lock(&in->lock);
+            KeyCode xkeycode = (KeyCode)(evdev + 8u);
+            static const struct {
+                const char *left_code;
+                const char *right_code;
+                KeySym left_sym;
+                KeySym right_sym;
+            } modifier_keys[] = {
+                { "ShiftLeft", "ShiftRight", XK_Shift_L, XK_Shift_R },
+                { "ControlLeft", "ControlRight", XK_Control_L, XK_Control_R },
+                { "AltLeft", "AltRight", XK_Alt_L, XK_Alt_R },
+                { "MetaLeft", "MetaRight", XK_Super_L, XK_Super_R },
+            };
+            for (size_t i = 0; i < sizeof(modifier_keys) / sizeof(modifier_keys[0]); ++i) {
+                if (strcmp(dom_code, modifier_keys[i].left_code) == 0) {
+                    KeyCode mapped = XKeysymToKeycode(in->x11_display, modifier_keys[i].left_sym);
+                    if (!mapped && i == 3) mapped = XKeysymToKeycode(in->x11_display, XK_Meta_L);
+                    if (mapped) xkeycode = mapped;
+                    break;
+                }
+                if (strcmp(dom_code, modifier_keys[i].right_code) == 0) {
+                    KeyCode mapped = XKeysymToKeycode(in->x11_display, modifier_keys[i].right_sym);
+                    if (!mapped && i == 3) mapped = XKeysymToKeycode(in->x11_display, XK_Meta_R);
+                    if (mapped) xkeycode = mapped;
+                    break;
+                }
+            }
+            /* Resolve navigation keys from the active X keymap. XFCE and
+             * custom XKB layouts may not use the usual evdev+8 keycodes. */
+            static const struct { const char *code; KeySym sym; } navigation_keys[] = {
+                { "ArrowLeft", XK_Left }, { "ArrowRight", XK_Right },
+                { "ArrowUp", XK_Up }, { "ArrowDown", XK_Down },
+                { "Home", XK_Home }, { "End", XK_End },
+                { "PageUp", XK_Page_Up }, { "PageDown", XK_Page_Down },
+            };
+            for (size_t i = 0; i < sizeof(navigation_keys) / sizeof(navigation_keys[0]); ++i) {
+                if (strcmp(dom_code, navigation_keys[i].code) == 0) {
+                    KeyCode mapped = XKeysymToKeycode(in->x11_display, navigation_keys[i].sym);
+                    if (mapped) xkeycode = mapped;
+                    break;
+                }
+            }
+            /* Resolve the top-row digits through the active X11 keymap. Some
+             * layouts do not keep the evdev+8 keycode mapping for that row. */
+            if (strncmp(dom_code, "Digit", 5) == 0 &&
+                dom_code[5] >= '0' && dom_code[5] <= '9' && dom_code[6] == '\0') {
+                KeySym sym = XStringToKeysym((char[2]){dom_code[5], '\0'});
+                KeyCode mapped = sym == NoSymbol ? 0 : XKeysymToKeycode(in->x11_display, sym);
+                if (mapped) xkeycode = mapped;
+            }
+            bool is_modifier = false;
+            for (size_t i = 0; i < sizeof(modifier_keys) / sizeof(modifier_keys[0]); ++i) {
+                if (strcmp(dom_code, modifier_keys[i].left_code) == 0 ||
+                    strcmp(dom_code, modifier_keys[i].right_code) == 0) {
+                    is_modifier = true;
+                    break;
+                }
+            }
+            if (!is_modifier || !down) {
+                static const struct { uint8_t bit; size_t idx; } modifier_bits[] = {
+                    { TR_MOD_SHIFT, 0 }, { TR_MOD_CTRL, 1 },
+                    { TR_MOD_ALT, 2 }, { TR_MOD_META, 3 },
+                };
+                char key_state[32] = {0};
+                XQueryKeymap(in->x11_display, key_state);
+                for (size_t i = 0; i < sizeof(modifier_bits) / sizeof(modifier_bits[0]); ++i) {
+                    const uint32_t mask = modifier_bits[i].bit;
+                    const size_t idx = modifier_bits[i].idx;
+                    if ((mods & mask) == 0) {
+                        if (in->x11_synth_mods & mask) {
+                            XTestFakeKeyEvent(in->x11_display, in->x11_synth_keycodes[idx], False, CurrentTime);
+                            in->x11_synth_mods &= ~mask;
+                            in->x11_synth_keycodes[idx] = 0;
+                        }
+                        continue;
+                    }
+                    if (is_modifier) continue;
+                    if (in->x11_synth_mods & mask) continue;
+                    KeyCode left = XKeysymToKeycode(in->x11_display, modifier_keys[idx].left_sym);
+                    KeyCode right = XKeysymToKeycode(in->x11_display, modifier_keys[idx].right_sym);
+                    if (idx == 3) {
+                        if (!left) left = XKeysymToKeycode(in->x11_display, XK_Meta_L);
+                        if (!right) right = XKeysymToKeycode(in->x11_display, XK_Meta_R);
+                    }
+                    const bool left_down = left && (key_state[left >> 3] & (1u << (left & 7u)));
+                    const bool right_down = right && (key_state[right >> 3] & (1u << (right & 7u)));
+                    if (!left_down && !right_down && (left || right)) {
+                        KeyCode synth = left ? left : right;
+                        XTestFakeKeyEvent(in->x11_display, synth, True, CurrentTime);
+                        in->x11_synth_mods |= mask;
+                        in->x11_synth_keycodes[idx] = synth;
+                    }
+                }
+            }
+            /* Use XTest for every key so the X server and window manager can
+             * process global Super/Alt shortcuts (for example XFCE workspace
+             * switching) instead of sending a synthetic event only to the
+             * focused client window. */
+            XTestFakeKeyEvent(in->x11_display, xkeycode,
+                              down ? True : False, CurrentTime);
+            XFlush(in->x11_display);
+            pthread_mutex_unlock(&in->lock);
+        }
+        return;
+    }
+
     const uint32_t keycode = dom_code_to_evdev(dom_code);
     if (keycode == 0) {
         return;
@@ -441,6 +552,21 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
 
 void tr_input_text(tr_input_t *in, const char *utf8_text) {
     if (!in || !utf8_text || !utf8_text[0]) {
+        return;
+    }
+
+    if (in->x11_mode) {
+        pthread_mutex_lock(&in->lock);
+        for (const unsigned char *p = (const unsigned char *)utf8_text; *p; ++p) {
+            KeySym sym = XStringToKeysym((char[2]){(char)*p, '\0'});
+            KeyCode kc = sym == NoSymbol ? 0 : XKeysymToKeycode(in->x11_display, sym);
+            if (kc) {
+                XTestFakeKeyEvent(in->x11_display, kc, True, CurrentTime);
+                XTestFakeKeyEvent(in->x11_display, kc, False, CurrentTime);
+            }
+        }
+        XFlush(in->x11_display);
+        pthread_mutex_unlock(&in->lock);
         return;
     }
 

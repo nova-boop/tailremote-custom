@@ -424,7 +424,8 @@ bool Server::staticFile(const std::string& path, Response& res) const {
         else { ext.clear(); break; }
     }
     static const Fields types{{".html","text/html"},{".js","text/javascript"},{".css","text/css"},
-                              {".webp","image/webp"},{".png","image/png"},{".svg","image/svg+xml"}};
+                              {".webp","image/webp"},{".png","image/png"},{".svg","image/svg+xml"},
+                              {".json","application/json; charset=utf-8"}};
     auto it = types.find(lower(ext));
     return res.file(file, it == types.end() ? "application/octet-stream" : it->second);
 }

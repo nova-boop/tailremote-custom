@@ -8,7 +8,177 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <limits.h>
 #include <unistd.h>
+
+typedef struct {
+    int fd;
+    tailhttp_conn_t *conn;
+    uint64_t bytes;
+    bool ok;
+} upload_write_ctx_t;
+
+static bool upload_write_chunk(const uint8_t *data, size_t len, void *userdata) {
+    upload_write_ctx_t *ctx = (upload_write_ctx_t *)userdata;
+    if (ctx->fd < 0) return true;
+    tailhttp_pacer_pace(ctx->conn, len, true);
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(ctx->fd, data + off, len - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            ctx->ok = false;
+            return false;
+        }
+        off += (size_t)w;
+        ctx->bytes += (uint64_t)w;
+    }
+    return true;
+}
+
+static bool remote_home_path(const char *relative, char *out, size_t cap, bool want_dir) {
+    const char *home = getenv("HOME");
+    if (!home || home[0] != '/' || !out || cap == 0 || !relative) return false;
+    if (relative[0] == '/' || strchr(relative, '\\') || strlen(relative) > 2048) return false;
+    const char *part = relative;
+    while (*part) {
+        const char *end = strchr(part, '/');
+        size_t n = end ? (size_t)(end - part) : strlen(part);
+        if ((n == 2 && part[0] == '.' && part[1] == '.') || (n == 1 && part[0] == '.')) return false;
+        part = end ? end + 1 : part + n;
+    }
+    char candidate[PATH_MAX];
+    int n = snprintf(candidate, sizeof(candidate), "%s%s%s", home,
+                     relative[0] ? "/" : "", relative);
+    if (n <= 0 || (size_t)n >= sizeof(candidate)) return false;
+    char canonical[PATH_MAX];
+    if (!realpath(candidate, canonical)) return false;
+    char root[PATH_MAX];
+    if (!realpath(home, root)) return false;
+    size_t root_len = strlen(root);
+    if (strncmp(canonical, root, root_len) != 0 ||
+        (canonical[root_len] != '\0' && canonical[root_len] != '/')) return false;
+    struct stat st;
+    if (stat(canonical, &st) != 0 || (want_dir && !S_ISDIR(st.st_mode))) return false;
+    snprintf(out, cap, "%s", canonical);
+    return true;
+}
+
+static bool remote_leaf_valid(const char *name) {
+    if (!name || !name[0] || strlen(name) > 240 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ||
+        strchr(name, '/') || strchr(name, '\\')) return false;
+    for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
+        if (*p < 0x20 || *p == 0x7f) return false;
+    }
+    return true;
+}
+
+static void remote_file_listing(tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    char rel[2048] = {0}, dir_path[PATH_MAX];
+    if (!tailhttp_query_param(req, "path", rel, sizeof(rel)) || !remote_home_path(rel, dir_path, sizeof(dir_path), true)) {
+        tailhttp_send_error(conn, 403, "Remote path is not accessible.", NULL, false);
+        return;
+    }
+    DIR *dir = opendir(dir_path);
+    if (!dir) { tailhttp_send_error(conn, 403, "Could not open remote directory.", NULL, false); return; }
+    tr_jb_t jb;
+    tr_jb_init(&jb, 4096);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_str(&jb, "path", rel);
+    tr_jb_kv_arr_begin(&jb, "entries");
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        char candidate[PATH_MAX];
+        int n = snprintf(candidate, sizeof(candidate), "%s/%s", dir_path, entry->d_name);
+        if (n <= 0 || (size_t)n >= sizeof(candidate)) continue;
+        struct stat st;
+        char canonical[PATH_MAX], root[PATH_MAX];
+        const char *home = getenv("HOME");
+        if (!home || !realpath(candidate, canonical) || !realpath(home, root)) continue;
+        size_t root_len = strlen(root);
+        if (strncmp(canonical, root, root_len) != 0 ||
+            (canonical[root_len] != '\0' && canonical[root_len] != '/') ||
+            lstat(candidate, &st) != 0 || S_ISLNK(st.st_mode) ||
+            (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) continue;
+        tr_jb_obj_begin(&jb);
+        tr_jb_kv_str(&jb, "name", entry->d_name);
+        tr_jb_kv_str(&jb, "type", S_ISDIR(st.st_mode) ? "directory" : "file");
+        tr_jb_kv_uint(&jb, "size", S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0u);
+        tr_jb_kv_int(&jb, "modified", (int64_t)st.st_mtime);
+        tr_jb_obj_end(&jb);
+    }
+    closedir(dir);
+    tr_jb_arr_end(&jb);
+    tr_jb_obj_end(&jb);
+    size_t len = 0;
+    char *json = tr_jb_take(&jb, &len);
+    tailhttp_send_json(conn, 200, json, len, "Cache-Control: no-store\r\n");
+    free(json);
+}
+
+void tr_host_handle_remote_files(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    (void)host;
+    if (strcmp(req->path, "/api/files/remote-list") == 0 && strcmp(req->method, "GET") == 0) {
+        remote_file_listing(conn, req);
+        return;
+    }
+    if (strcmp(req->path, "/api/files/remote-download") == 0 && strcmp(req->method, "GET") == 0) {
+        char rel[2048] = {0}, path[PATH_MAX], headers[512];
+        if (!tailhttp_query_param(req, "path", rel, sizeof(rel)) || !remote_home_path(rel, path, sizeof(path), false)) {
+            tailhttp_send_error(conn, 403, "Remote file is not accessible.", NULL, false); return;
+        }
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+            tailhttp_send_error(conn, 404, "Remote file not found.", NULL, false); return;
+        }
+        const char *leaf = strrchr(path, '/'); leaf = leaf ? leaf + 1 : path;
+        char safe[256]; size_t j = 0;
+        for (const unsigned char *p = (const unsigned char *)leaf; *p && j + 1 < sizeof(safe); ++p)
+            safe[j++] = (*p >= 32 && *p < 127 && *p != '"' && *p != '\\') ? (char)*p : '_';
+        safe[j] = '\0';
+        snprintf(headers, sizeof(headers), "Content-Disposition: attachment; filename=\"%s\"\r\nCache-Control: no-store\r\n", safe);
+        (void)tailhttp_send_file(conn, path, "application/octet-stream", headers);
+        return;
+    }
+    if (strcmp(req->path, "/api/files/remote-mkdir") == 0 && strcmp(req->method, "POST") == 0) {
+        tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
+        const char *rel = tr_jv_str(tr_jv_get(body, "path"), "");
+        const char *name = tr_jv_str(tr_jv_get(body, "name"), "");
+        char parent[PATH_MAX], target[PATH_MAX];
+        bool ok = remote_leaf_valid(name) && remote_home_path(rel, parent, sizeof(parent), true);
+        if (ok) {
+            int n = snprintf(target, sizeof(target), "%s/%s", parent, name);
+            ok = n > 0 && (size_t)n < sizeof(target) && mkdir(target, 0700) == 0;
+        }
+        tr_json_free(body);
+        if (!ok) { tailhttp_send_error(conn, 400, "Could not create remote directory.", NULL, false); return; }
+        tailhttp_send_json(conn, 200, "{}", 2, NULL); return;
+    }
+    if (strcmp(req->path, "/api/files/remote-upload") == 0 && strcmp(req->method, "POST") == 0) {
+        char name[1024] = {0}, rel[2048] = {0};
+        bool have_name = tailhttp_query_param(req, "name", name, sizeof(name));
+        bool have_path = tailhttp_query_param(req, "path", rel, sizeof(rel));
+        char parent[PATH_MAX], target[PATH_MAX];
+        if (!have_name || !remote_leaf_valid(name) ||
+            !remote_home_path(have_path ? rel : "", parent, sizeof(parent), true)) {
+            tailhttp_send_error(conn, 400, "Invalid remote upload destination.", NULL, false); return;
+        }
+        int n = snprintf(target, sizeof(target), "%s/%s", parent, name);
+        if (n <= 0 || (size_t)n >= sizeof(target)) { tailhttp_send_error(conn, 400, "Invalid remote upload destination.", NULL, false); return; }
+        int fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0) { tailhttp_send_error(conn, errno == EEXIST ? 409 : 500, "Could not create remote file.", NULL, false); return; }
+        upload_write_ctx_t wctx = { .fd = fd, .conn = conn, .bytes = 0, .ok = true };
+        int stream_rc = tailhttp_stream_body(conn, upload_write_chunk, &wctx);
+        close(fd);
+        if (stream_rc != 0 || !wctx.ok) { unlink(target); tailhttp_send_error(conn, 500, "Remote upload failed.", NULL, false); return; }
+        tailhttp_send_json(conn, 200, "{}", 2, NULL); return;
+    }
+    tailhttp_send_error(conn, 404, "Remote file operation not found.", NULL, false);
+}
 
 void tr_host_handle_drop_target(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
     double nx = 0.0, ny = 0.0;
@@ -270,31 +440,6 @@ void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tail
 
     tr_json_free(body);
     tailhttp_send_error(conn, 400, "Expected clipboard text, html, or files", NULL, false);
-}
-
-typedef struct {
-    int fd;
-    tailhttp_conn_t *conn;
-    uint64_t bytes;
-    bool ok;
-} upload_write_ctx_t;
-
-static bool upload_write_chunk(const uint8_t *data, size_t len, void *userdata) {
-    upload_write_ctx_t *ctx = (upload_write_ctx_t *)userdata;
-    if (ctx->fd < 0) return true;
-    tailhttp_pacer_pace(ctx->conn, len, true);
-    size_t off = 0;
-    while (off < len) {
-        ssize_t w = write(ctx->fd, data + off, len - off);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            ctx->ok = false;
-            return false;
-        }
-        off += (size_t)w;
-        ctx->bytes += (uint64_t)w;
-    }
-    return true;
 }
 
 void tr_host_handle_upload(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {

@@ -48,6 +48,9 @@ typedef struct tr_session {
     char host_ip[64];
     bool direct;
     int fps;
+    uint8_t nvenc_preset;
+    uint8_t hevc_chroma_mode_requested;
+    uint8_t hevc_chroma_mode;
     uint32_t max_bitrate_bps;
     bool show_cursor;
     bool audio_enabled;
@@ -79,6 +82,7 @@ typedef struct tr_session {
     double total_encode_sec;
     uint32_t frame_width;
     uint32_t frame_height;
+    tr_encoder_quality_info_t encoder_quality;
     uint32_t target_bitrate_bps;
     char backend[64];
     char last_error[128];
@@ -86,6 +90,8 @@ typedef struct tr_session {
     int64_t first_video_pts_us;
     int64_t first_audio_pts_us;
     uint32_t last_pointer_seq;
+    char last_cursor_shape[24];
+    uint32_t last_cursor_serial;
 } tr_session_t;
 
 struct tr_host {
@@ -201,3 +207,4 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 void tr_host_handle_drop_target(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 void tr_host_handle_clipboard(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 void tr_host_handle_upload(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+void tr_host_handle_remote_files(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);

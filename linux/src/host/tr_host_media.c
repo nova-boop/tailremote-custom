@@ -52,6 +52,58 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     if (!atomic_load(&s->connected) || atomic_load(&s->tearing_down)) return;
 
     pthread_mutex_lock(&s->media_mu);
+    if (frame->cursor_argb && frame->cursor_width > 0u && frame->cursor_height > 0u &&
+        frame->cursor_width <= 128u && frame->cursor_height <= 128u &&
+        frame->cursor_serial != s->last_cursor_serial) {
+        const size_t pixel_count = (size_t)frame->cursor_width * frame->cursor_height;
+        const size_t msg_len = 9u + pixel_count * 4u;
+        uint8_t *cursor_msg = (uint8_t *)malloc(msg_len);
+        if (cursor_msg) {
+            cursor_msg[0] = 0x17u;
+            cursor_msg[1] = (uint8_t)(frame->cursor_width & 0xffu);
+            cursor_msg[2] = (uint8_t)(frame->cursor_width >> 8u);
+            cursor_msg[3] = (uint8_t)(frame->cursor_height & 0xffu);
+            cursor_msg[4] = (uint8_t)(frame->cursor_height >> 8u);
+            cursor_msg[5] = (uint8_t)(frame->cursor_hot_x & 0xffu);
+            cursor_msg[6] = (uint8_t)(frame->cursor_hot_x >> 8u);
+            cursor_msg[7] = (uint8_t)(frame->cursor_hot_y & 0xffu);
+            cursor_msg[8] = (uint8_t)(frame->cursor_hot_y >> 8u);
+            for (size_t i = 0; i < pixel_count; ++i) {
+                const uint32_t pixel = (uint32_t)(frame->cursor_argb[i] & 0xffffffffUL);
+                const uint8_t alpha = (uint8_t)(pixel >> 24u);
+                uint8_t red = (uint8_t)(pixel >> 16u);
+                uint8_t green = (uint8_t)(pixel >> 8u);
+                uint8_t blue = (uint8_t)pixel;
+                if (alpha != 0u && alpha != 255u) {
+                    red = (uint8_t)(((uint32_t)red * 255u + alpha / 2u) / alpha > 255u ? 255u : ((uint32_t)red * 255u + alpha / 2u) / alpha);
+                    green = (uint8_t)(((uint32_t)green * 255u + alpha / 2u) / alpha > 255u ? 255u : ((uint32_t)green * 255u + alpha / 2u) / alpha);
+                    blue = (uint8_t)(((uint32_t)blue * 255u + alpha / 2u) / alpha > 255u ? 255u : ((uint32_t)blue * 255u + alpha / 2u) / alpha);
+                }
+                cursor_msg[9u + i * 4u] = red;
+                cursor_msg[10u + i * 4u] = green;
+                cursor_msg[11u + i * 4u] = blue;
+                cursor_msg[12u + i * 4u] = alpha;
+            }
+            if (tailrtc_send_datachannel_binary(s->rtc, cursor_msg, msg_len) == 0) {
+                s->last_cursor_serial = frame->cursor_serial;
+            }
+            free(cursor_msg);
+        }
+    }
+    if ((!frame->cursor_argb || frame->cursor_width > 128u || frame->cursor_height > 128u) &&
+        frame->cursor_shape &&
+        strcmp(s->last_cursor_shape, frame->cursor_shape) != 0) {
+        size_t shape_len = strlen(frame->cursor_shape);
+        if (shape_len > 22u) shape_len = 22u;
+        uint8_t cursor_msg[24];
+        cursor_msg[0] = 0x11u;
+        cursor_msg[1] = (uint8_t)shape_len;
+        memcpy(cursor_msg + 2u, frame->cursor_shape, shape_len);
+        if (tailrtc_send_datachannel_binary(s->rtc, cursor_msg, shape_len + 2u) == 0) {
+            memcpy(s->last_cursor_shape, frame->cursor_shape, shape_len);
+            s->last_cursor_shape[shape_len] = '\0';
+        }
+    }
     bool congested = false;
     bool bitrate_updated = false;
     if (atomic_exchange_explicit(&s->pending_bitrate_dirty, false, memory_order_acquire)) {
@@ -86,6 +138,8 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         ecfg.height = enc_h;
         ecfg.fps = (uint32_t)cur_fps;
         ecfg.bitrate_bps = s->target_bitrate_bps > 0 ? s->target_bitrate_bps : s->max_bitrate_bps;
+        ecfg.nvenc_preset = s->nvenc_preset;
+        ecfg.hevc_chroma_mode = s->hevc_chroma_mode;
         ecfg.h264_profile_idc = 100; /* High profile */
         ecfg.h264_profile_iop = 0;
         ecfg.preferred_render_idx = s->cap ? tr_capture_get_drm_render_idx(s->cap) : 0;
@@ -102,6 +156,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         s->frame_width = enc_w;
         s->frame_height = enc_h;
         s->enc_fps = cur_fps;
+        tr_encoder_quality_info(s->enc, &s->encoder_quality);
         const char *bname = tr_encoder_backend_name(s->enc);
         snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "sw_h264");
         atomic_store(&s->force_idr, true);
@@ -342,6 +397,8 @@ tailrtc_t *tr_host_create_rtc(tr_session_t *s) {
     rcfg.min_bitrate_bps = 300000u;
     rcfg.mtu = 1200;
     rcfg.tailscale_only = (!s->direct && !s->host->cfg.allow_local_offer) ? 1 : 0;
+    rcfg.udp_port_min = s->host->cfg.udp_port_min;
+    rcfg.udp_port_max = s->host->cfg.udp_port_max;
 
     return tailrtc_create(&rcfg);
 }

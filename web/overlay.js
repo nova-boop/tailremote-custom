@@ -155,9 +155,41 @@ export function setTouchCursorShape(shape) {
   const spec = TOUCH_CURSORS[key];
   const svg = touchCursor.querySelector('svg');
   if (!svg) return;
+  touchCursor.style.width = '24px';
+  touchCursor.style.height = '24px';
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '24');
+  svg.setAttribute('height', '24');
   touchCursor.style.setProperty('--cx', spec.cx + 'px');
   touchCursor.style.setProperty('--cy', spec.cy + 'px');
   svg.innerHTML = spec.svg;
+}
+
+export function setTouchCursorBitmap(dataUrl, width, height, hotX, hotY) {
+  const touchCursor = $('touchCursor');
+  const svg = touchCursor?.querySelector('svg');
+  if (!touchCursor || !svg || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;')) return;
+  const w = Math.max(1, Math.min(128, Math.floor(Number(width) || 0)));
+  const h = Math.max(1, Math.min(128, Math.floor(Number(height) || 0)));
+  if (!w || !h) return;
+  const x = Math.max(0, Math.min(w - 1, Math.floor(Number(hotX) || 0)));
+  const y = Math.max(0, Math.min(h - 1, Math.floor(Number(hotY) || 0)));
+  activeTouchCursorShape = 'bitmap';
+  touchCursor.style.display = '';
+  touchCursor.style.width = w + 'px';
+  touchCursor.style.height = h + 'px';
+  touchCursor.style.setProperty('--cx', x + 'px');
+  touchCursor.style.setProperty('--cy', y + 'px');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.setAttribute('width', String(w));
+  svg.setAttribute('height', String(h));
+  const image = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+  image.setAttribute('href', dataUrl);
+  image.setAttribute('x', '0');
+  image.setAttribute('y', '0');
+  image.setAttribute('width', String(w));
+  image.setAttribute('height', String(h));
+  svg.replaceChildren(image);
 }
 
 export function resetRemoteCursor() {

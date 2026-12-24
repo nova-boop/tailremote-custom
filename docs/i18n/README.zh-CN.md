@@ -38,7 +38,7 @@
 
 > 现代浏览器早已原生支持 WebRTC 硬件 HEVC 解码，你的设备之间也早已有了加密的 WireGuard 隧道。但远程桌面软件依然要求你安装上百 MB 的 Electron 客户端、注册云端账号、经过第三方中转服务器。
 >
-> **TailRemote 就是那块缺失的 0.5 MB 原生被控端。** 在 macOS、Windows 或 Linux (Wayland) 上安装后，用任意电脑、iPad 或手机浏览器打开链接或扫码即可直连，最高 120fps，端到端 P2P。
+> **TailRemote 就是那块缺失的 0.5 MB 原生被控端。** 在 macOS、Windows 或 Linux (Wayland；X11 预览支持) 上安装后，用任意电脑、iPad 或手机浏览器打开链接或扫码即可直连，最高 120fps，端到端 P2P。
 
 <br />
 
@@ -117,8 +117,8 @@
 <br />
 
 - **自研纯 C WebRTC 引擎（`TailRTC`）**：以精巧的 C11 协议栈（[`tailrtc/`](../../tailrtc/README.md)）替代庞大的 Google `libwebrtc`，支持硬件 HEVC/H.264 视频（`VideoToolbox`、NVENC、AMF、QuickSync、VA-API）、Opus 音频（macOS 使用 Apple `AudioToolbox`，Windows 与 Linux 使用内置 `TailOpus`）、拥塞控制与数据通道，将签名后的 macOS `.dmg` 压到 **`0.57 MB`**。
-- **零框架原生被控端**：直接基于操作系统原生 API 编写：macOS 为纯 AppKit + `Network.framework`，Windows 为纯 Win32/Direct2D + Winsock2（`0.53 MB` 安装器），Linux 为纯 C11 原生 Wayland Hub 界面、PipeWire 音频、Wayland/Portal 抓屏与输入、剪贴板、自动亮屏与防休眠以及网络唤醒（Wake-on-LAN，详见 [linux/README.md](../../linux/README.md)）。无 WebView、无 FFmpeg、无第三方运行时 DLL。
-- **为桌面与触控而生**：macOS 与 Windows 自动以无边框独立应用窗口打开，Linux 提供原生 Wayland Hub 界面；手机与平板端提供流畅本地光标、支持单手按住滑动拖拽的悬浮触控栏、随系统自适应的修饰键（`⌘ ⌃ ⌥ ⇧` / `Ctrl Win Alt`）、**拉满** / **省流** 串流模式以及三区拖拽文件传输（**下载**、**桌面**、**剪贴板**）。
+- **零框架原生被控端**：直接基于操作系统原生 API 编写：macOS 为纯 AppKit + `Network.framework`，Windows 为纯 Win32/Direct2D + Winsock2（`0.53 MB` 安装器），Linux 为纯 C11 原生 Wayland Hub 界面、PipeWire 音频、Wayland/Portal 抓屏与输入以及 X11 预览抓屏与输入、剪贴板、自动亮屏与防休眠以及网络唤醒（Wake-on-LAN，详见 [linux/README.md](../../linux/README.md)）。无 WebView、无 FFmpeg、无第三方运行时 DLL。
+- **为桌面与触控而生**：macOS 与 Windows 自动以无边框独立应用窗口打开，Linux 提供原生 Wayland Hub 界面；手机与平板端提供流畅本地光标、支持单手按住滑动拖拽的悬浮触控栏、随系统自适应的修饰键（`⌘ ⌃ ⌥ ⇧` / `Ctrl Win Alt`）、**拉满** / **省流** 串流模式以及三区拖拽文件传输（**下载**、**桌面**、**剪贴板**）。主机存在平台支持的虚拟显示器时，手机端连接后会按浏览器视口匹配分辨率，并随横竖屏变化更新；物理显示器仍使用 Fit 等比例缩放。
 - **虚拟显示器与远程解锁**：无显示器 Mac 原生创建 HiDPI Retina 虚拟屏，Windows 一键安装开源虚拟显示器驱动（带 SHA-256 校验），Linux 原生支持虚拟显示器（Hyprland、Sway、GNOME 与 KDE Plasma 6），并通过仅监听本地的轻量后台服务（`SMAppService` / Windows 服务）支持锁屏与 UAC 远程输入。
 
 <br />

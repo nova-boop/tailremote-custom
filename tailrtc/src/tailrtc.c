@@ -262,6 +262,13 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
         return NULL;
     }
 
+    uint16_t port_min = rtc->config.udp_port_min ? rtc->config.udp_port_min : 20000u;
+    uint16_t port_max = rtc->config.udp_port_max ? rtc->config.udp_port_max : 20100u;
+    if (port_min < 1024u || port_max < port_min) {
+        tailrtc_destroy(rtc);
+        return NULL;
+    }
+
     int dual_stack = 0;
     rtc->sock = socket(AF_INET6, SOCK_DGRAM, 0);
     if (tailrtc_sock_is_valid(rtc->sock)) {
@@ -271,12 +278,12 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
             memset(&bind6, 0, sizeof(bind6));
             bind6.sin6_family = AF_INET6;
             bind6.sin6_addr = in6addr_any;
-            bind6.sin6_port = 0;
-            if (bind(rtc->sock, (struct sockaddr *)&bind6, sizeof(bind6)) == 0) {
-                socklen_t alen6 = sizeof(bind6);
-                if (getsockname(rtc->sock, (struct sockaddr *)&bind6, &alen6) == 0) {
-                    rtc->local_port = ntohs(bind6.sin6_port);
+            for (uint32_t port = port_min; port <= port_max; ++port) {
+                bind6.sin6_port = htons((uint16_t)port);
+                if (bind(rtc->sock, (struct sockaddr *)&bind6, sizeof(bind6)) == 0) {
+                    rtc->local_port = (uint16_t)port;
                     dual_stack = 1;
+                    break;
                 }
             }
         }
@@ -295,17 +302,19 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
         memset(&bind4, 0, sizeof(bind4));
         bind4.sin_family = AF_INET;
         bind4.sin_addr.s_addr = htonl(INADDR_ANY);
-        bind4.sin_port = 0;
-        if (bind(rtc->sock, (struct sockaddr *)&bind4, sizeof(bind4)) != 0) {
+        bool bound = false;
+        for (uint32_t port = port_min; port <= port_max; ++port) {
+            bind4.sin_port = htons((uint16_t)port);
+            if (bind(rtc->sock, (struct sockaddr *)&bind4, sizeof(bind4)) == 0) {
+                rtc->local_port = (uint16_t)port;
+                bound = true;
+                break;
+            }
+        }
+        if (!bound) {
             tailrtc_destroy(rtc);
             return NULL;
         }
-        socklen_t alen4 = sizeof(bind4);
-        if (getsockname(rtc->sock, (struct sockaddr *)&bind4, &alen4) != 0) {
-            tailrtc_destroy(rtc);
-            return NULL;
-        }
-        rtc->local_port = ntohs(bind4.sin_port);
     }
     rtc->is_dual_stack = dual_stack;
     set_nonblocking(rtc->sock);

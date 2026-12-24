@@ -44,6 +44,10 @@ void tr_host_handle_status(tr_host_t *h, tailhttp_conn_t *c, const tailhttp_req_
     (void)h; (void)r; (void)d;
     tailhttp_send_json(c, 200, "{}", 2, NULL);
 }
+void tr_host_handle_remote_files(tr_host_t *h, tailhttp_conn_t *c, const tailhttp_req_t *r) {
+    (void)h; (void)r;
+    tailhttp_send_error(c, 404, "Remote file operation not implemented in this test.", NULL, false);
+}
 void tr_host_handle_update_install(tr_host_t *h, tailhttp_conn_t *c) {
     (void)h;
     tailhttp_send_error(c, 409, "No update.", NULL, false);

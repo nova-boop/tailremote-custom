@@ -15,7 +15,8 @@ export function createZoom(stage, video) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
   const frameObj = { left: 0, top: 0, width: 0, height: 0 };
   const savedZoomObj = { pixelRatio: 0, u: 0.5, v: 0.5, sourceWidth: 0, sourceHeight: 0 };
-  let scale = 1,
+  let viewMode = 'fit',
+    scale = 1,
     maxScale = 1,
     dpr = 1,
     sourceWidth = 0,
@@ -365,14 +366,16 @@ export function createZoom(stage, video) {
     sourceWidth = video.videoWidth;
     sourceHeight = video.videoHeight;
     const fit = Math.min(next.width / sourceWidth, next.height / sourceHeight);
-    maxScale = Math.max(5, 2 / (fit * dpr));
+    maxScale = Math.max(5, 2 / (fit * dpr), viewMode === 'actual' ? 1 / fit : 0);
     baseWidth = sourceWidth * fit;
     baseHeight = sourceHeight * fit;
     video.style.width = baseWidth + 'px';
     video.style.height = baseHeight + 'px';
     clearKbPan();
     autoKbShiftY = 0;
-    const nextScale = pixelRatio ? pixelRatio / (fit * dpr) : 1;
+    const nextScale = viewMode === 'actual'
+      ? Math.max(1, 1 / fit)
+      : (pixelRatio ? pixelRatio / (fit * dpr) : 1);
     if (keyboardInset > 0 && !kbUserPanned && (kbAnchorNormY !== null || prevShiftNorm !== 0)) {
       const savedInset = keyboardInset;
       const savedMargin = keyboardMargin;
@@ -470,6 +473,16 @@ export function createZoom(stage, video) {
     },
     get scale() {
       return scale;
+    },
+    get viewMode() {
+      return viewMode;
+    },
+    setViewMode(mode) {
+      viewMode = mode === 'actual' ? 'actual' : 'fit';
+      if (!frame || !viewport || !sourceWidth || !baseWidth) return;
+      const target = viewMode === 'actual' ? Math.max(1, sourceWidth / baseWidth) : 1;
+      const mid = center(viewport);
+      place(target, 0.5, 0.5, mid.x, mid.y);
     },
     get isZoomed() {
       return scale > 1;

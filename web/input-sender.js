@@ -42,6 +42,15 @@ export function decodeHostMessage(data) {
     if (len < 2 + slen) return null;
     return { type: 'cursor-shape', cursor: utf8Decoder.decode(bytes.subarray(2, 2 + slen)) };
   }
+  if (op === 0x17) {
+    if (len < 9) return null;
+    const width = view.getUint16(1, true);
+    const height = view.getUint16(3, true);
+    const hotX = view.getUint16(5, true);
+    const hotY = view.getUint16(7, true);
+    if (!width || !height || width > 128 || height > 128 || len !== 9 + width * height * 4) return null;
+    return { type: 'cursor-bitmap', width, height, hotX, hotY, rgba: bytes.subarray(9) };
+  }
   if (op === BIN_CLIPBOARD_TEXT) {
     if (len < 6) return null;
     const flags = bytes[1];

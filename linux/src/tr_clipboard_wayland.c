@@ -43,6 +43,11 @@ static void set_cloexec(int fd) {
     }
 }
 
+static bool use_x11_clipboard(void) {
+    return getenv("DISPLAY") != NULL && getenv("DISPLAY")[0] != '\0' &&
+           (getenv("WAYLAND_DISPLAY") == NULL || getenv("WAYLAND_DISPLAY")[0] == '\0');
+}
+
 static void reap_child_with_timeout(pid_t pid, int timeout_ms, int *exit_code_out) {
     if (exit_code_out) {
         *exit_code_out = -1;
@@ -124,6 +129,15 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     }
     *data_out = NULL;
     *len_out = 0;
+
+    if (use_x11_clipboard()) {
+        const char *argv[] = { "xclip", "-selection", "clipboard", "-o", NULL };
+        if (run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out) == 0) {
+            if (mime_out && mime_cap > 0) snprintf(mime_out, mime_cap, "%s", "text/plain;charset=utf-8");
+            return 0;
+        }
+        return -1;
+    }
 
     /* Probe advertised MIME types first */
     const char *list_argv[] = { "wl-paste", "--list-types", NULL };
@@ -237,7 +251,9 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         close(pipefd[1]);
         tr_proc_close_fds_from(3);
 
-        char *argv[] = { "wl-copy", "--type", mime_buf, NULL };
+        char *argv_x11[] = { "xclip", "-selection", "clipboard", "-i", NULL };
+        char *argv_wayland[] = { "wl-copy", "--type", mime_buf, NULL };
+        char **argv = use_x11_clipboard() ? argv_x11 : argv_wayland;
         execvp(argv[0], argv);
         _exit(127);
     }

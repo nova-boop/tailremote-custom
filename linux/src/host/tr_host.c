@@ -547,9 +547,18 @@ int tr_host_start(tr_host_t *host) {
         if (tr_capture_list_displays(d, 4) <= 0) {
             char name[64] = {0};
             if (tr_capture_ensure_headless(1920, 1080, 60, 1.0f,
-                                           name, sizeof(name), NULL) == 0) {
-                tr_vdisp_record_startup(&host->vdisp, name);
+                                           name, sizeof(name), NULL) != 0) {
+                fprintf(stderr,
+                        "[host] --headless could not create a virtual display. "
+                        "It requires Hyprland, Sway, or an active GNOME/KDE desktop portal; "
+                        "X11 and a bare Ubuntu Server session are unsupported.\n");
+                if (host->local_key_written) {
+                    tr_settings_remove_local_key(host->local_key);
+                    host->local_key_written = false;
+                }
+                return -1;
             }
+            tr_vdisp_record_startup(&host->vdisp, name);
         }
     }
 

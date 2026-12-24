@@ -79,11 +79,14 @@ export function hasMain10HEVC(receiverCodecs) {
   return hasCompatibleHEVC(receiverCodecs, '2');
 }
 
-export function sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr = false) {
+export function sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr = false, hevcProfile = null) {
   const priority = (c) => {
     const name = String(c.mimeType).replace(/^video\//i, '').replaceAll('.', '').toUpperCase();
     if (name !== preferred) return (autoHEVC || preferHdr) && name === 'H264' ? 2 : 3;
     const fmtp = (c.sdpFmtpLine || '').toLowerCase();
+    if (preferred === 'H265' && hevcProfile) {
+      return new RegExp('(?:^|;)\\s*profile-id=' + hevcProfile + '(?:;|$)').test(fmtp) ? 0 : 1;
+    }
     if (preferred === 'H265' && preferHdr) {
       return /(?:^|;)\s*profile-id=2(?:$|;)/.test(fmtp) ? 0 : 1;
     }
@@ -301,7 +304,7 @@ export async function setAudioOffer(pc) {
   await applyOfferCandidates(pc, offer, [applyOpusStereo(offer.sdp), offer.sdp]);
 }
 
-export async function setViewerOffer(pc, display, fps, codec, preferHdr = false) {
+export async function setViewerOffer(pc, display, fps, codec, preferHdr = false, chromaMode = 0) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
@@ -347,18 +350,18 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
       ? [...offer.sdp.matchAll(/^a=rtpmap:(\d+)\s+(?:H265|HEVC)\/90000\b/gim)].map((m) => m[1])
       : []
   );
-  const hevcMainWork = h265PTs.size
+  const hevcProfileId = Number(chromaMode) === 1 ? '4' : Number(chromaMode) === 2 ? '2' : '1';
+  const hevcMainWork = h265PTs.size && hevcProfileId === '1'
     ? probeHEVCLevel(display, fps, normalizedCodec === 'AUTO', 1)
     : Promise.resolve(null);
-  const hevcMain10Work = h265PTs.size && preferHdr
+  const hevcMain10Work = h265PTs.size && hevcProfileId === '2'
     ? probeHEVCLevel(display, fps, false, 2)
     : Promise.resolve(null);
 
   const [, verifiedMainLevel, verifiedMain10Level] = await Promise.all([h264Work, hevcMainWork, hevcMain10Work]);
 
   const sdpWithH264 = applyH264LevelUpgrades(offer.sdp, replacements);
-  let sdpWithVideo = applyHEVCLevelUpgrade(sdpWithH264, h265PTs, verifiedMainLevel, '1');
-  if (preferHdr) sdpWithVideo = applyHEVCLevelUpgrade(sdpWithVideo, h265PTs, verifiedMain10Level, '2');
+  let sdpWithVideo = applyHEVCLevelUpgrade(sdpWithH264, h265PTs, verifiedMain10Level ?? verifiedMainLevel, hevcProfileId);
   const sdpWithAll = applyOpusStereo(sdpWithVideo);
 
   await applyOfferCandidates(pc, offer, [
@@ -369,7 +372,7 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
     applyOpusStereo(offer.sdp),
     offer.sdp,
   ]);
-  return { hevcLevel: preferHdr ? (verifiedMain10Level ?? verifiedMainLevel) : verifiedMainLevel };
+  return { hevcLevel: verifiedMain10Level ?? verifiedMainLevel };
 }
 
 export function createJitterBufferController(pc, isActive) {

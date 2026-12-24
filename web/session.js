@@ -8,6 +8,7 @@ import { decodeHostMessage } from './input-sender.js';
 import {
   $,
   resetRemoteCursor,
+  setTouchCursorBitmap,
   resolveSlowConnectActions,
   setTouchCursorShape,
 } from './overlay.js';
@@ -356,8 +357,24 @@ export function initSession({
           if (msg.type === 'cursor-shape' && typeof msg.cursor === 'string') {
             const valid = ALLOWED_CURSOR_SHAPES.has(msg.cursor);
             const nextCursor = valid ? msg.cursor : 'default';
-            stage.style.cursor = valid ? msg.cursor : '';
+            stage.style.cursor = touchViewer ? 'none' : (valid ? msg.cursor : '');
             setTouchCursorShape(nextCursor);
+            return;
+          }
+          if (msg.type === 'cursor-bitmap') {
+            const canvas = document.createElement('canvas');
+            canvas.width = msg.width;
+            canvas.height = msg.height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              const pixels = new Uint8ClampedArray(msg.rgba);
+              ctx.putImageData(new ImageData(pixels, msg.width, msg.height), 0, 0);
+              const bitmap = canvas.toDataURL('image/png');
+              stage.style.cursor = touchViewer
+                ? 'none'
+                : `url("${bitmap}") ${Math.min(msg.hotX, msg.width - 1)} ${Math.min(msg.hotY, msg.height - 1)}, default`;
+              setTouchCursorBitmap(bitmap, msg.width, msg.height, msg.hotX, msg.hotY);
+            }
             return;
           }
           await getTransfer().handleRemoteMessage(msg);
@@ -594,10 +611,11 @@ export function initSession({
         await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, prefs.fps);
       const preferred = codecName(preferHdr ? 'H265' : (effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec));
       if (localCodecs.length && transceiver.setCodecPreferences) {
-        transceiver.setCodecPreferences(sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr));
+        transceiver.setCodecPreferences(sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr,
+          Number(prefs.hevcChromaMode) === 1 ? 4 : Number(prefs.hevcChromaMode) === 2 ? 2 : null));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, preferHdr);
+      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, preferHdr, prefs.hevcChromaMode);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
@@ -607,14 +625,21 @@ export function initSession({
         audio: prefs.audio,
         showCursor: false,
         clientId: getClientId(),
+        nvencPreset: Math.max(1, Math.min(7, Number(prefs.nvencPreset) || 1)),
+        hevcChromaMode: Math.max(0, Math.min(2, Number(prefs.hevcChromaMode) || 0)),
       };
-      if (prefs.dataSaver) request.maxBitrateMbps = 3;
+      const maxBitrateMbps = Number.isFinite(Number(prefs.maxBitrateMbps)) && prefs.maxBitrateMbps !== null
+        ? Math.max(1, Math.min(50, Number(prefs.maxBitrateMbps)))
+        : (prefs.dataSaver ? 3 : null);
+      if (maxBitrateMbps !== null) request.maxBitrateMbps = maxBitrateMbps;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
       if (preferHdr) {
         request.hdr = true;
         if (prefs.codec === 'auto') request.preferredCodec = 'H265';
       } else if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
+      if (request.hevcChromaMode === 1) request.preferredCodec = 'H265-FREXT';
+      else if (request.hevcChromaMode === 2) request.preferredCodec = 'H265-MAIN10';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
       const maxSize = resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));

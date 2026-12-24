@@ -152,6 +152,7 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
                            int *out_fd, VADisplay *out_dpy,
                            VAProfile *out_profile, VAEntrypoint *out_ep,
                            uint32_t *out_rc, uint32_t *out_packed);
+bool tr_vaapi_encoder_vendor_supported(const char *vendor);
 
 int tr_vaapi_upload_shm_to_nv12(tr_vaapi_ctx_t *enc, const tr_frame_t *frame);
 int tr_vaapi_import_dmabuf_via_vpp(tr_vaapi_ctx_t *enc, const tr_frame_t *frame);

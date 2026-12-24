@@ -42,6 +42,12 @@ static bool str_contains_ci(const char *haystack, const char *needle) {
     return false;
 }
 
+bool tr_vaapi_encoder_vendor_supported(const char *vendor) {
+    /* The legacy i965 encoder may abort inside vaCreateContext instead of
+     * returning a VAStatus when MFC context initialization fails. */
+    return !str_contains_ci(vendor, "i965");
+}
+
 static bool drm_render_node_is_nvidia(int render_idx) {
     char sysfs_path[128];
     snprintf(sysfs_path, sizeof(sysfs_path),
@@ -388,7 +394,8 @@ bool tr_vaapi_supports_hevc(void) {
         VAEntrypoint ep = VAEntrypointEncSlice;
         uint32_t rc = 0, packed = 0;
         if (tr_vaapi_open_display(&libs, TR_CODEC_HEVC, 0, 0, &fd, &dpy, &profile, &ep, &rc, &packed)) {
-            supported = true;
+            const char *vendor = libs.vaQueryVendorString ? libs.vaQueryVendorString(dpy) : NULL;
+            supported = tr_vaapi_encoder_vendor_supported(vendor);
             libs.vaTerminate(dpy);
             close(fd);
         }
@@ -415,9 +422,9 @@ bool tr_vaapi_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t ven
         uint32_t rc = 0, packed = 0;
 
         if (tr_vaapi_open_display(&libs, TR_CODEC_H264, 0, 0, &fd, &dpy, &profile, &ep, &rc, &packed)) {
-            h264 = true;
+            const char *v = libs.vaQueryVendorString ? libs.vaQueryVendorString(dpy) : NULL;
+            h264 = tr_vaapi_encoder_vendor_supported(v);
             if (vendor_out && vendor_cap > 0 && libs.vaQueryVendorString) {
-                const char *v = libs.vaQueryVendorString(dpy);
                 if (v) snprintf(vendor_out, vendor_cap, "%s", v);
             }
             libs.vaTerminate(dpy);
@@ -427,9 +434,9 @@ bool tr_vaapi_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t ven
         fd = -1;
         dpy = NULL;
         if (tr_vaapi_open_display(&libs, TR_CODEC_HEVC, 0, 0, &fd, &dpy, &profile, &ep, &rc, &packed)) {
-            hevc = true;
+            const char *v = libs.vaQueryVendorString ? libs.vaQueryVendorString(dpy) : NULL;
+            hevc = tr_vaapi_encoder_vendor_supported(v);
             if (vendor_out && vendor_cap > 0 && !vendor_out[0] && libs.vaQueryVendorString) {
-                const char *v = libs.vaQueryVendorString(dpy);
                 if (v) snprintf(vendor_out, vendor_cap, "%s", v);
             }
             libs.vaTerminate(dpy);

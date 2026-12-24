@@ -3,6 +3,7 @@
 #include "tr_capture.h"
 #include "tr_capture_pipewire.h"
 #include "tr_portal_session.h"
+#include "capture/tr_capture_x11.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -174,6 +175,8 @@ struct tr_capture {
     bool                 portal_is_virtual;
     tr_portal_session_t *portal_session;
     tr_capture_pw_t     *pw_cap;
+    tr_capture_x11_t     x11;
+    bool                 use_x11;
 };
 
 bool tr_capture_has_sway_sock(void);

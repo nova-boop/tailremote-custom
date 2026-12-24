@@ -133,6 +133,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         return;
     }
     bool want_audio = tr_jv_bool(tr_jv_get(body, "audio"), false);
+    int nvenc_preset = (int)tr_jv_i64(tr_jv_get(body, "nvencPreset"), 1);
+    if (nvenc_preset < 1 || nvenc_preset > 7) nvenc_preset = 1;
+    int chroma_mode = (int)tr_jv_i64(tr_jv_get(body, "hevcChromaMode"), 0);
+    if (chroma_mode < 0 || chroma_mode > 2) chroma_mode = 0;
     bool show_cursor = tr_jv_bool(tr_jv_get(body, "showCursor"), false);
     bool switch_direction = tr_jv_bool(tr_jv_get(body, "switchDirection"), false);
     char client_id[65] = {0};
@@ -278,17 +282,22 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     char ip_storage[8][64];
     const char *host_ips[8];
     size_t ip_count = 0;
+    if (host->cfg.webrtc_address && host->cfg.webrtc_address[0]) {
+        snprintf(ip_storage[0], sizeof(ip_storage[0]), "%s", host->cfg.webrtc_address);
+        host_ips[0] = ip_storage[0];
+        ip_count = 1;
+    }
     char ts_ipv4[64] = {0};
-    if (!is_direct_req) {
+    if (ip_count == 0 && !is_direct_req) {
         pthread_mutex_lock(&host->mu);
         snprintf(ts_ipv4, sizeof(ts_ipv4), "%s", host->ts.ipv4);
         pthread_mutex_unlock(&host->mu);
     }
-    if (!is_direct_req && ts_ipv4[0]) {
+    if (ip_count == 0 && !is_direct_req && ts_ipv4[0]) {
         snprintf(ip_storage[ip_count], 64, "%s", ts_ipv4);
         host_ips[ip_count] = ip_storage[ip_count];
         ip_count++;
-    } else {
+    } else if (ip_count == 0) {
         size_t n = tr_tailscale_local_ipv4s(ip_storage, 7);
         for (size_t i = 0; i < n; ++i) {
             host_ips[ip_count] = ip_storage[i];
@@ -322,6 +331,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     snprintf(s->host_ip, sizeof(s->host_ip), "%s", host_ips[0]);
     s->direct = is_direct_req;
     s->fps = fps;
+    s->nvenc_preset = (uint8_t)nvenc_preset;
+    s->hevc_chroma_mode_requested = (uint8_t)chroma_mode;
+    s->hevc_chroma_mode = (uint8_t)chroma_mode;
     s->max_bitrate_bps = max_bps;
     s->target_bitrate_bps = max_bps > 12000000u ? 12000000u : max_bps;
     s->show_cursor = show_cursor;
@@ -350,9 +362,14 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
 
     const char *want_codec = codec_req[0] ? codec_req : (pref_codec[0] ? pref_codec : "H264");
-    if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0) &&
+    if (s->hevc_chroma_mode_requested == 1 && strcasecmp(want_codec, "H264") != 0)
+        want_codec = "H265-FREXT";
+    else if (s->hevc_chroma_mode_requested == 2 && strcasecmp(want_codec, "H264") != 0)
+        want_codec = "H265-MAIN10";
+    if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0 ||
+         strcasecmp(want_codec, "H265-MAIN10") == 0 || strcasecmp(want_codec, "H265-FREXT") == 0) &&
         tr_encoder_supports_hevc()) {
-        tailrtc_set_preferred_codec(s->rtc, "H265");
+        tailrtc_set_preferred_codec(s->rtc, want_codec);
     } else {
         tailrtc_set_preferred_codec(s->rtc, "H264");
     }
@@ -376,6 +393,12 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     tailrtc_stats_t rstats;
     tailrtc_get_stats(s->rtc, &rstats);
     s->codec = (rstats.negotiated_codec == TAILRTC_CODEC_H265) ? TR_CODEC_HEVC : TR_CODEC_H264;
+    if (s->codec == TR_CODEC_HEVC) {
+        s->hevc_chroma_mode = rstats.negotiated_h265_profile_id == 4 ? 1 :
+            (rstats.negotiated_h265_profile_id == 2 ? 2 : 0);
+    } else {
+        s->hevc_chroma_mode = 0;
+    }
     s->capture_limits = (s->codec == TR_CODEC_HEVC)
         ? tr_capture_fit_resolve_hevc(rstats.negotiated_fmtp, hevc_level)
         : tr_capture_fit_resolve_h264(rstats.negotiated_profile_level_id);

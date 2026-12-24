@@ -53,6 +53,13 @@ typedef struct {
     bool is_dmabuf;
     bool is_settle;         /* true for post-stop static refinement frames */
     bool y_invert;
+    const char *cursor_shape; /* optional CSS cursor name, valid during callback */
+    const unsigned long *cursor_argb; /* XFixes pixels are unsigned long on LP64 */
+    uint16_t cursor_width;
+    uint16_t cursor_height;
+    uint16_t cursor_hot_x;
+    uint16_t cursor_hot_y;
+    uint32_t cursor_serial;
 } tr_frame_t;
 
 typedef void (*tr_frame_cb)(const tr_frame_t *frame, void *userdata);

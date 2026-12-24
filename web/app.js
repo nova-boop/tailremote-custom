@@ -6,6 +6,7 @@ import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
+import { installFileManager } from './file-manager.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
@@ -43,6 +44,9 @@ function measureViewerHz() {
 const DEFAULTS = {
   codec: 'auto',
   dataSaver: false,
+  maxBitrateMbps: null,
+  nvencPreset: 1,
+  hevcChromaMode: 0,
   audio: true,
   touch: 'mouse',
   view: 'fit',
@@ -54,6 +58,7 @@ startViewer();
 
 function startViewer() {
   initLanguage();
+  installFileManager();
   document.body.classList.add('view-mode');
   const video = $('screen');
   const touchViewer =
@@ -110,7 +115,9 @@ function startViewer() {
     const tiers = availableFps();
     return {
       fps: dataSaver ? 30 : tiers[tiers.length - 1] || 60,
-      maxBitrateMbps: dataSaver ? 3 : null,
+      maxBitrateMbps: Number.isFinite(Number(p?.maxBitrateMbps)) && p?.maxBitrateMbps !== null
+        ? Math.max(1, Math.min(50, Number(p.maxBitrateMbps)))
+        : (dataSaver ? 3 : null),
     };
   }
 
@@ -126,7 +133,7 @@ function startViewer() {
           api('/api/sessions/' + encodeURIComponent(cur.id) + '/stream', 'POST', {
             fps: nextFps,
             updateBitrate: true,
-            maxBitrateMbps: null,
+            maxBitrateMbps: streamMode(prefs).maxBitrateMbps,
           }).catch(() => {});
         }
       }
@@ -245,24 +252,56 @@ function startViewer() {
     const active = Boolean(document.fullscreenElement);
     syncFullscreenButton();
     refreshBadges();
+    scheduleMobileVirtualResolutionMatch();
     if (active) navigator.keyboard?.lock?.()?.catch?.(() => {});
     else {
       navigator.keyboard?.unlock?.();
+      screen?.orientation?.unlock?.();
       input?.releaseAll?.();
     }
   });
   const onViewportChange = () => {
     syncFullscreenButton();
     refreshBadges();
+    scheduleMobileVirtualResolutionMatch();
   };
   window.addEventListener('resize', onViewportChange);
   screen?.orientation?.addEventListener?.('change', onViewportChange);
   syncFullscreenButton();
   $('full').onclick = async () => {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else if (!isMacStandalone() && !isOsFullscreen()) await $('viewer').requestFullscreen();
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (!isMacStandalone() && !isOsFullscreen()) await $('viewer').requestFullscreen();
+    } catch {
+      transfer?.showToast?.(t('toolbar.fullscreenUnavailable'), 3200);
+    }
     stage.focus({ preventScroll: true });
   };
+  const orientationButton = $('orientationButton');
+  const orientationSupported = () => typeof screen?.orientation?.lock === 'function';
+  const syncOrientationButton = () => {
+    if (!orientationButton) return;
+    orientationButton.hidden = !touchViewer || !orientationSupported();
+    const landscape = String(screen?.orientation?.type || '').startsWith('landscape');
+    orientationButton.setAttribute('aria-pressed', String(landscape));
+    setLabel('orientationButton', t('toolbar.orientation'));
+  };
+  syncOrientationButton();
+  orientationButton?.addEventListener('click', async () => {
+    if (!orientationSupported()) return;
+    if (!document.fullscreenElement) {
+      transfer?.showToast?.(t('toolbar.orientationFullscreenFirst'), 3600);
+      return;
+    }
+    const next = String(screen.orientation.type || '').startsWith('landscape') ? 'portrait' : 'landscape';
+    try {
+      await screen.orientation.lock(next);
+    } catch {
+      transfer?.showToast?.(t('toolbar.orientationUnavailable'), 3600);
+    }
+    syncOrientationButton();
+    stage.focus({ preventScroll: true });
+  });
 
   let hasPlayedFirstFrame = false;
   let initialHideUntil = 0;
@@ -366,7 +405,7 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     await viewerHzReady;
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
+    if (next.isVirtual && matchViewer) {
       const isWin = host.platform === 'windows';
       const target = viewerMatchTarget(host.platform, { virtual: true });
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
@@ -399,6 +438,10 @@ function startViewer() {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
     prefs.hdr = Boolean(prefs.hdr);
+    if (prefs.maxBitrateMbps !== null && prefs.maxBitrateMbps !== undefined) {
+      const cap = Number(prefs.maxBitrateMbps);
+      prefs.maxBitrateMbps = Number.isFinite(cap) ? Math.max(1, Math.min(50, cap)) : null;
+    } else prefs.maxBitrateMbps = null;
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
@@ -410,7 +453,7 @@ function startViewer() {
       host.displays.length > 1
         ? host.name + ' · ' + display.name + ' · TailRemote'
         : host.name + ' · TailRemote';
-    if (!touchViewer) zoom.setViewMode(prefs.view);
+    zoom.setViewMode(prefs.view);
     setLabel('displayButton', display.name);
     $('displayButton').title = t('toolbar.displayTitle');
     displaySwitcher?.refresh();
@@ -459,6 +502,40 @@ function startViewer() {
     }
     session.stopSession();
     await session.connect();
+  }
+
+  let mobileResolutionTimer = 0;
+  let mobileResolutionBusy = false;
+  function scheduleMobileVirtualResolutionMatch() {
+    if (!phoneViewer || !display?.isVirtual) return;
+    window.clearTimeout(mobileResolutionTimer);
+    mobileResolutionTimer = window.setTimeout(async () => {
+      if (mobileResolutionBusy || !display?.isVirtual) return;
+      const activeDisplay = display;
+      const target = viewerMatchTarget(host.platform, { virtual: true });
+      const winHost = host.platform === 'windows';
+      const targetScale = target.hiDPI ? 2 : 1;
+      const widthMatches = winHost
+        ? (activeDisplay.pixelWidth || activeDisplay.width) === target.width
+        : activeDisplay.width === target.width &&
+          (activeDisplay.pixelWidth || activeDisplay.width) === target.width * targetScale;
+      const heightMatches = winHost
+        ? (activeDisplay.pixelHeight || activeDisplay.height) === target.height
+        : activeDisplay.height === target.height &&
+          (activeDisplay.pixelHeight || activeDisplay.height) === target.height * targetScale;
+      if (widthMatches && heightMatches) return;
+      mobileResolutionBusy = true;
+      const selection = selectionGeneration;
+      try {
+        const next = await api('/api/displays/' + encodeURIComponent(activeDisplay.id) + '/mode', 'POST', target);
+        if (selection !== selectionGeneration || display?.id !== activeDisplay.id) return;
+        await selectDisplay(next, false, beginSelection(), false);
+      } catch {
+        // Physical displays and portals without dynamic mode support keep Fit scaling.
+      } finally {
+        mobileResolutionBusy = false;
+      }
+    }, 350);
   }
 
   function createDisplayConfigHandler(activeSession) {
@@ -688,6 +765,7 @@ function startViewer() {
     refreshPin();
     const activeFS = Boolean(document.fullscreenElement);
     setLabel('full', activeFS ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));
+    syncOrientationButton();
     if (panel.open) panels.closePanel();
   });
   load();

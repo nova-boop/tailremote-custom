@@ -77,10 +77,13 @@ static int score_h264_entry(const sdp_pt_entry_t *e)
     return score;
 }
 
-static int score_h265_entry(const sdp_pt_entry_t *e, int prefer_main10)
+static int score_h265_entry(const sdp_pt_entry_t *e, int prefer_profile)
 {
     int score = 100;
-    if (prefer_main10) {
+    if (prefer_profile == 4) {
+        if (e->h265_profile_id == 4) score += 700;
+        else if (e->h265_profile_id == 1) score += 100;
+    } else if (prefer_profile == 2) {
         if (e->h265_profile_id == 2) {
             score += 500;
         } else if (e->h265_profile_id == 1) {
@@ -609,11 +612,14 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         return -2;
     }
 
-    int prefer_main10 = 0;
+    int prefer_profile = 1;
     int want_h265 = 0;
     if (preferred_codec) {
         if (str_eq_ci(preferred_codec, "H265-MAIN10") || str_eq_ci(preferred_codec, "HEVC-MAIN10")) {
-            prefer_main10 = 1;
+            prefer_profile = 2;
+            want_h265 = 1;
+        } else if (str_eq_ci(preferred_codec, "H265-FREXT") || str_eq_ci(preferred_codec, "HEVC-FREXT")) {
+            prefer_profile = 4;
             want_h265 = 1;
         } else if (str_eq_ci(preferred_codec, "H265") || str_eq_ci(preferred_codec, "HEVC")) {
             want_h265 = 1;
@@ -635,7 +641,7 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
             }
         }
         if (pt_table[pt].is_h265) {
-            int s = score_h265_entry(&pt_table[pt], prefer_main10);
+            int s = score_h265_entry(&pt_table[pt], prefer_profile);
             if (best_h265_pt < 0 || s > best_h265_score) {
                 best_h265_score = s;
                 best_h265_pt = pt;

@@ -12,6 +12,7 @@
 
 /* NVENC backend entrypoints (tr_encoder_nvenc.c) */
 extern void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
+extern void tr_nvenc_quality_info(const void *ctx, tr_encoder_quality_info_t *out);
 extern int tr_nvenc_encode(void *ctx, const tr_frame_t *frame, bool force_idr);
 extern int tr_nvenc_set_bitrate(void *ctx, uint32_t bitrate_bps);
 extern const char *tr_nvenc_backend_name(const void *ctx);
@@ -46,6 +47,7 @@ typedef struct tr_encoder_ops {
     const char *(*backend_name)(const void *ctx);
     void (*destroy)(void *ctx);
     bool (*supports_hevc)(void);
+    void (*quality_info)(const void *, tr_encoder_quality_info_t *);
 } tr_encoder_ops_t;
 
 static const tr_encoder_ops_t k_nvenc_ops = {
@@ -55,6 +57,7 @@ static const tr_encoder_ops_t k_nvenc_ops = {
     .backend_name  = tr_nvenc_backend_name,
     .destroy       = tr_nvenc_destroy,
     .supports_hevc = tr_nvenc_supports_hevc,
+    .quality_info  = tr_nvenc_quality_info,
 };
 
 #ifdef TAILREMOTE_HAS_VAAPI
@@ -205,6 +208,13 @@ tr_codec_t tr_encoder_codec(const tr_encoder_t *enc) {
         return TR_CODEC_H264;
     }
     return enc->cfg.codec;
+}
+
+void tr_encoder_quality_info(const tr_encoder_t *enc, tr_encoder_quality_info_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!enc) return;
+    if (enc->ops->quality_info) enc->ops->quality_info(enc->impl, out);
 }
 
 bool tr_encoder_supports_hevc(void) {

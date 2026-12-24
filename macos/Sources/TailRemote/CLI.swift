@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 
 enum TailRemoteCLI {
     private static let notRunningMsg = "TailRemote is not running. Run `tailremote start` first."
@@ -63,7 +64,9 @@ enum TailRemoteCLI {
 
         Usage:
           tailremote                         Open the TailRemote desktop window
-          tailremote start [--headless]      Launch host in background and wait until ready
+          tailremote start [--headless] [--autostart]
+                                             Launch host and optionally enable macOS Login Item
+                                             Settings: ~/Library/Application Support/TailRemote/settings.json
           tailremote stop                    Stop the running TailRemote host
           tailremote status                  Show host status, URL, displays, and online peers
           tailremote url                     Print this device's HTTPS remote desktop URL
@@ -85,6 +88,19 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func runStart(args: [String]) -> Int32 {
+        for arg in args where arg != "--headless" && arg != "--autostart" {
+            return failC("Usage: tailremote start [--headless] [--autostart]")
+        }
+        if args.contains("--autostart") {
+            do {
+                let loginItem = SMAppService.mainApp
+                if loginItem.status != .enabled && loginItem.status != .requiresApproval {
+                    try loginItem.register()
+                }
+            } catch {
+                return failC("Could not enable TailRemote Login Item: " + error.localizedDescription)
+            }
+        }
         if let status = fetchStatus(), rawStr(status, "url") != nil {
             return emitStatus(status, includePeers: false)
         }

@@ -115,6 +115,8 @@ install -Dm644 "${SOURCE_DIR}/linux/packaging/tailremote.desktop" \
 install -dm755 "${STAGE_DIR}/usr/share/tailremote/web"
 cp -a "${SOURCE_DIR}/web/." "${STAGE_DIR}/usr/share/tailremote/web/"
 python3 "${SOURCE_DIR}/scripts/minify-web.py" "${STAGE_DIR}/usr/share/tailremote/web"
+python3 "${SOURCE_DIR}/scripts/minify-web.py" --export-i18n \
+    "${STAGE_DIR}/usr/share/tailremote/web/i18n" "${SOURCE_DIR}/web"
 
 install -dm755 "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
 ln -s /usr/share/tailremote/web/icon.svg \
@@ -139,7 +141,7 @@ chmod 0644 "${STAGE_DIR}/usr/share/doc/tailremote/copyright"
 
 INSTALLED_SIZE="$(du -sk "${STAGE_DIR}" | awk '{print $1}')"
 
-DLOPEN_DEPENDS="curl, libcurl4t64 | libcurl4, libwayland-cursor0, libxkbcommon0, libcairo2, libpango-1.0-0, libpangocairo-1.0-0"
+DLOPEN_DEPENDS="curl, libcurl4t64 | libcurl4, libwayland-cursor0, libxkbcommon0, libx11-6, libxrandr2, libxtst6, xclip, wl-clipboard, libcairo2, libpango-1.0-0, libpangocairo-1.0-0"
 SHLIBS_DEPENDS=""
 if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     mkdir -p "${SHLIB_DIR}/debian"
@@ -160,9 +162,9 @@ else
 fi
 
 if [[ "$ARCH" == "amd64" ]]; then
-    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, intel-media-va-driver, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal, wl-clipboard"
+    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, intel-media-va-driver, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal"
 else
-    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal, wl-clipboard"
+    RECOMMENDS="libva2, libva-drm2, mesa-va-drivers, libx264-164 | libx264-163 | libopenh264-7, xdg-desktop-portal"
 fi
 
 install -dm755 "${STAGE_DIR}/DEBIAN"
@@ -178,8 +180,8 @@ Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
 Recommends: ${RECOMMENDS}
 Suggests: tailscale, libnotify-bin
-Description: Native Wayland remote desktop host over Tailscale
- Pure-C11 remote desktop host for Wayland (GNOME, KDE, Hyprland, Sway, Omarchy)
+Description: Native X11 and Wayland remote desktop host over Tailscale
+ Pure-C11 remote desktop host for X11 and Wayland (GNOME, KDE, Cinnamon, Hyprland, Sway, Omarchy)
  with hardware-accelerated video encoding and WebRTC streaming.
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"

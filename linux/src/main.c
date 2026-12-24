@@ -12,6 +12,7 @@
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -21,6 +22,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -78,10 +80,16 @@ static void print_help(void) {
         "Options for 'up':\n"
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
+        "  --udp-port-range <MIN-MAX>  WebRTC media UDP range (default: 20000-20100)\n"
+        "  --webrtc-address <IP>       IP advertised to viewers in WebRTC ICE candidates\n"
         "  --web-dir <DIR>             Path to web/ static assets\n"
-        "  --headless                  Create a headless Hyprland output if no display exists\n"
+        "  --headless                  Create a virtual display on supported compositor/portal sessions\n"
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
+        "  --autostart                 Save these 'up' arguments and enable user service at login\n"
+        "  --config                    Load saved 'up' arguments from the autostart config\n"
+        "                              Config: $XDG_CONFIG_HOME/tailremote/autostart.json\n"
+        "                                      (default: ~/.config/tailremote/autostart.json)\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
         "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
         TAILREMOTE_VERSION);
@@ -287,10 +295,13 @@ static void print_local_diagnostics(void) {
     }
 
     const char *pw_state = probe_pipewire_state();
-    bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
+    bool has_clip = (getenv("DISPLAY") && *getenv("DISPLAY") &&
+                     (!getenv("WAYLAND_DISPLAY") || !*getenv("WAYLAND_DISPLAY")))
+                        ? has_executable_in_path("xclip")
+                        : (has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste"));
     const char *portal_state = tr_diag_probe_portal();
-    printf("Subsystems: pipewire=%s, portal=%s, wl-clipboard=%s\n",
-           pw_state, portal_state, has_wl_clip ? "ok" : "missing");
+    printf("Subsystems: pipewire=%s, portal=%s, clipboard=%s\n",
+           pw_state, portal_state, has_clip ? "ok" : "missing");
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -496,11 +507,240 @@ static int cmd_status(int argc, char **argv) {
     return 0;
 }
 
+static bool autostart_paths(char *config_path, size_t config_cap,
+                            char *unit_path, size_t unit_cap,
+                            char *config_dir, size_t dir_cap) {
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    char base[PATH_MAX];
+    if (xdg && xdg[0]) {
+        if (snprintf(base, sizeof(base), "%s", xdg) >= (int)sizeof(base)) return false;
+    } else {
+        if (!home || !home[0] || snprintf(base, sizeof(base), "%s/.config", home) >= (int)sizeof(base)) return false;
+    }
+    if (snprintf(config_dir, dir_cap, "%s/tailremote", base) >= (int)dir_cap) return false;
+    if (mkdir(base, 0700) != 0 && errno != EEXIST) return false;
+    if (mkdir(config_dir, 0700) != 0 && errno != EEXIST) return false;
+    if (snprintf(config_path, config_cap, "%s/autostart.json", config_dir) >= (int)config_cap) return false;
+    if (!home || !home[0]) return false;
+    char systemd_dir[PATH_MAX];
+    if (snprintf(systemd_dir, sizeof(systemd_dir), "%s/.config/systemd", home) >= (int)sizeof(systemd_dir)) return false;
+    if (mkdir(systemd_dir, 0700) != 0 && errno != EEXIST) return false;
+    if (snprintf(systemd_dir, sizeof(systemd_dir), "%s/.config/systemd/user", home) >= (int)sizeof(systemd_dir)) return false;
+    if (mkdir(systemd_dir, 0700) != 0 && errno != EEXIST) return false;
+    return snprintf(unit_path, unit_cap, "%s/tailremote-autostart.service", systemd_dir) < (int)unit_cap;
+}
+
+static bool write_atomic_private(const char *path, const char *data, size_t len) {
+    char tmp[PATH_MAX];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid()) >= (int)sizeof(tmp)) return false;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); unlink(tmp); return false; }
+        off += (size_t)n;
+    }
+    bool ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = false;
+    if (ok && rename(tmp, path) != 0) ok = false;
+    if (!ok) unlink(tmp);
+    return ok;
+}
+
+static int run_user_systemctl(const char *action, const char *unit) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        if (unit) execlp("systemctl", "systemctl", "--user", action, unit, (char *)NULL);
+        else execlp("systemctl", "systemctl", "--user", action, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+}
+
+static bool systemd_quote(char *out, size_t cap, size_t *used, const char *value) {
+    if (*used + 2 >= cap) return false;
+    out[(*used)++] = '"';
+    for (const unsigned char *p = (const unsigned char *)value; *p; ++p) {
+        const char *escaped = NULL;
+        if (*p == '\\') escaped = "\\\\";
+        else if (*p == '"') escaped = "\\\"";
+        else if (*p == '%') escaped = "%%";
+        if (escaped) {
+            size_t n = strlen(escaped);
+            if (*used + n + 2 >= cap) return false;
+            memcpy(out + *used, escaped, n);
+            *used += n;
+        } else {
+            if (*used + 2 >= cap) return false;
+            out[(*used)++] = (char)*p;
+        }
+    }
+    out[(*used)++] = '"';
+    out[*used] = '\0';
+    return true;
+}
+
+static bool save_autostart_config(int argc, char **argv, const char *config_path) {
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_arr_begin(&jb, "args");
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--autostart") == 0 || strcmp(argv[i], "--config") == 0) continue;
+        tr_jb_str(&jb, argv[i]);
+    }
+    tr_jb_arr_end(&jb);
+    tr_jb_obj_end(&jb);
+    size_t len = 0;
+    char *json = tr_jb_take(&jb, &len);
+    bool ok = json && write_atomic_private(config_path, json, len);
+    free(json);
+    return ok;
+}
+
+static int enable_up_autostart(int argc, char **argv) {
+    char config_path[PATH_MAX], unit_path[PATH_MAX], config_dir[PATH_MAX];
+    if (!autostart_paths(config_path, sizeof(config_path), unit_path, sizeof(unit_path),
+                         config_dir, sizeof(config_dir))) {
+        fprintf(stderr, "Could not resolve TailRemote autostart config path\n");
+        return 1;
+    }
+    if (!save_autostart_config(argc, argv, config_path)) {
+        fprintf(stderr, "Could not save TailRemote autostart config: %s\n", config_path);
+        return 1;
+    }
+    char executable[PATH_MAX];
+    ssize_t exe_len = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    if (exe_len <= 0 || (size_t)exe_len >= sizeof(executable)) {
+        fprintf(stderr, "Could not resolve the TailRemote executable path\n");
+        return 1;
+    }
+    executable[exe_len] = '\0';
+    char unit[PATH_MAX * 2 + 512];
+    size_t used = 0;
+    const char *prefix = "[Unit]\nDescription=TailRemote Host (saved command line)\nAfter=default.target\n\n[Service]\nType=simple\nExecStart=";
+    size_t prefix_len = strlen(prefix);
+    memcpy(unit, prefix, prefix_len);
+    used = prefix_len;
+    if (!systemd_quote(unit, sizeof(unit), &used, executable)) {
+        fprintf(stderr, "TailRemote executable path is too long for the user service\n");
+        return 1;
+    }
+    const char *suffix = " up --config\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=5\n\n[Install]\nWantedBy=default.target\n";
+    size_t suffix_len = strlen(suffix);
+    if (used + suffix_len >= sizeof(unit)) return 1;
+    memcpy(unit + used, suffix, suffix_len + 1);
+    used += suffix_len;
+    if (!write_atomic_private(unit_path, unit, used)) {
+        fprintf(stderr, "Could not write TailRemote user service: %s\n", unit_path);
+        return 1;
+    }
+    if (run_user_systemctl("daemon-reload", NULL) != 0 ||
+        run_user_systemctl("enable", "tailremote-autostart.service") != 0 ||
+        run_user_systemctl("restart", "tailremote-autostart.service") != 0) {
+        fprintf(stderr, "Saved autostart config, but could not enable/start the systemd user service.\n");
+        fprintf(stderr, "Config: %s\n", config_path);
+        return 1;
+    }
+    printf("TailRemote autostart enabled. Saved command options: %s\n", config_path);
+    return 0;
+}
+
+static bool load_autostart_args(char ***args_out, int *count_out) {
+    *args_out = NULL;
+    *count_out = 0;
+    char config_path[PATH_MAX], unit_path[PATH_MAX], config_dir[PATH_MAX];
+    if (!autostart_paths(config_path, sizeof(config_path), unit_path, sizeof(unit_path),
+                         config_dir, sizeof(config_dir))) return false;
+    FILE *fp = fopen(config_path, "rb");
+    if (!fp) return false;
+    char *buf = (char *)malloc(65536);
+    if (!buf) { fclose(fp); return false; }
+    size_t len = fread(buf, 1, 65535, fp);
+    bool read_ok = !ferror(fp) && feof(fp);
+    fclose(fp);
+    if (!read_ok) { free(buf); return false; }
+    buf[len] = '\0';
+    tr_jv_t *doc = tr_json_parse(buf, len);
+    free(buf);
+    const tr_jv_t *arr = tr_jv_get(doc, "args");
+    size_t count = tr_jv_len(arr);
+    if (!doc || !tr_jv_is_arr(arr) || count > 128) { tr_json_free(doc); return false; }
+    char **args = (char **)calloc(count ? count : 1, sizeof(*args));
+    if (!args) { tr_json_free(doc); return false; }
+    for (size_t i = 0; i < count; ++i) {
+        const tr_jv_t *item = tr_jv_at(arr, i);
+        const char *value = tr_jv_str(item, NULL);
+        if (!value) {
+            for (size_t j = 0; j < i; ++j) free(args[j]);
+            free(args);
+            tr_json_free(doc);
+            return false;
+        }
+        args[i] = strdup(value);
+        if (!args[i]) {
+            for (size_t j = 0; j < i; ++j) free(args[j]);
+            free(args);
+            tr_json_free(doc);
+            return false;
+        }
+    }
+    tr_json_free(doc);
+    *args_out = args;
+    *count_out = (int)count;
+    return true;
+}
+
 static int cmd_up(int argc, char **argv) {
+    bool enable_autostart = false;
+    bool use_config = false;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--autostart") == 0) enable_autostart = true;
+        else if (strcmp(argv[i], "--config") == 0) use_config = true;
+    }
+    if (enable_autostart) {
+        int rc = enable_up_autostart(argc, argv);
+        if (rc != 0) return rc;
+        return 0;
+    }
+    if (use_config) {
+        char **saved = NULL;
+        int saved_count = 0;
+        if (!load_autostart_args(&saved, &saved_count)) {
+            fprintf(stderr, "Could not load TailRemote autostart config. Check 'tailremote --help' for its location.\n");
+            return 1;
+        }
+        int extra_count = 0;
+        for (int i = 0; i < argc; ++i) if (strcmp(argv[i], "--config") != 0) extra_count++;
+        char **merged = (char **)calloc((size_t)(saved_count + extra_count + 1), sizeof(*merged));
+        if (!merged) {
+            for (int i = 0; i < saved_count; ++i) free(saved[i]);
+            free(saved);
+            return 1;
+        }
+        int merged_count = 0;
+        for (int i = 0; i < saved_count; ++i) merged[merged_count++] = saved[i];
+        for (int i = 0; i < argc; ++i) if (strcmp(argv[i], "--config") != 0) merged[merged_count++] = argv[i];
+        int rc = cmd_up(merged_count, merged);
+        for (int i = 0; i < saved_count; ++i) free(saved[i]);
+        free(saved);
+        free(merged);
+        return rc;
+    }
     tr_host_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.port = 7442;
     cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
+    cfg.udp_port_min = 20000u;
+    cfg.udp_port_max = 20100u;
 
     char default_web[PATH_MAX];
     resolve_default_web_dir(default_web, sizeof(default_web));
@@ -521,6 +761,39 @@ static int cmd_up(int argc, char **argv) {
                 return 1;
             }
             cfg.https_port = (uint16_t)p;
+        } else if (strcmp(argv[i], "--udp-port-range") == 0 && i + 1 < argc) {
+            const char *range = argv[++i];
+            char *end = NULL;
+            if (*range < '0' || *range > '9') {
+                fprintf(stderr, "Invalid --udp-port-range value (expected MIN-MAX)\n");
+                return 1;
+            }
+            long first = strtol(range, &end, 10);
+            if (end == range || *end != '-' || first > 65535 || first < 0) {
+                fprintf(stderr, "Invalid --udp-port-range value (expected MIN-MAX)\n");
+                return 1;
+            }
+            const char *second_text = end + 1;
+            if (*second_text < '0' || *second_text > '9') {
+                fprintf(stderr, "Invalid --udp-port-range value (expected MIN-MAX)\n");
+                return 1;
+            }
+            long last = strtol(second_text, &end, 10);
+            if (end == second_text || *end != '\0' || first < 1024 || last < first || last > 65535 || last < 0) {
+                fprintf(stderr, "Invalid --udp-port-range value (expected 1024-65535, MIN <= MAX)\n");
+                return 1;
+            }
+            cfg.udp_port_min = (uint16_t)first;
+            cfg.udp_port_max = (uint16_t)last;
+        } else if (strcmp(argv[i], "--webrtc-address") == 0 && i + 1 < argc) {
+            const char *addr = argv[++i];
+            struct in_addr addr4;
+            struct in6_addr addr6;
+            if (inet_pton(AF_INET, addr, &addr4) != 1 && inet_pton(AF_INET6, addr, &addr6) != 1) {
+                fprintf(stderr, "Invalid --webrtc-address value (expected IPv4 or IPv6 address)\n");
+                return 1;
+            }
+            cfg.webrtc_address = addr;
         } else if (strcmp(argv[i], "--web-dir") == 0 && i + 1 < argc) {
             cfg.web_dir = argv[++i];
         } else if (strcmp(argv[i], "--headless") == 0) {
@@ -555,7 +828,7 @@ static int cmd_up(int argc, char **argv) {
         return 1;
     }
     if (tr_host_start(host) != 0) {
-        fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
+        fprintf(stderr, "Failed to start TailRemote host (HTTP or display setup) on port %u\n", (unsigned)cfg.port);
         tr_host_destroy(host);
         return 1;
     }
@@ -565,6 +838,8 @@ static int cmd_up(int argc, char **argv) {
            cfg.direct_mode ? "0.0.0.0" : "127.0.0.1",
            (unsigned)tr_host_http_port(host));
     printf("  Viewer URL: %s\n", tr_host_url(host));
+    printf("  WebRTC UDP: %u-%u\n", (unsigned)cfg.udp_port_min, (unsigned)cfg.udp_port_max);
+    if (cfg.webrtc_address) printf("  WebRTC address: %s\n", cfg.webrtc_address);
     if (cfg.direct_mode) {
         printf("  Auth Token: %s\n", tr_host_direct_token(host));
     }

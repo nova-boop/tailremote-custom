@@ -8,10 +8,14 @@ on:
       - 'windows/**'
       - 'tailrtc/**'
       - 'shared/**'
+      - 'linux/**'
+      - 'macos/**'
       - 'web/**'
       - 'scripts/minify-web.py'
       - 'scripts/minify_web_assets.py'
       - 'tests/windows/**'
+      - 'tests/linux/**'
+      - 'tests/macos/**'
       - '.github/workflows/build-windows.yml'
   pull_request:
     branches:
@@ -20,10 +24,14 @@ on:
       - 'windows/**'
       - 'tailrtc/**'
       - 'shared/**'
+      - 'linux/**'
+      - 'macos/**'
       - 'web/**'
       - 'scripts/minify-web.py'
       - 'scripts/minify_web_assets.py'
       - 'tests/windows/**'
+      - 'tests/linux/**'
+      - 'tests/macos/**'
       - '.github/workflows/build-windows.yml'
   workflow_dispatch:
 

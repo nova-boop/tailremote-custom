@@ -83,7 +83,10 @@ void printHelp() {
         "\n"
         "Usage:\n"
         "  tailremote                         Open the TailRemote desktop window\n"
-        "  tailremote start [--headless]      Launch host in background and wait until ready\n"
+        "  tailremote start [--headless] [--autostart|--no-autostart]\n"
+        "                                     Launch host and set Windows login startup\n"
+        "                                     Registry: HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\TailRemote\n"
+        "                                     Settings: %LOCALAPPDATA%\\TailRemote\\settings.json\n"
         "  tailremote stop                    Stop the running TailRemote host\n"
         "  tailremote status                  Show host status, URL, displays, and online peers\n"
         "  tailremote url                     Print this device's HTTPS remote desktop URL\n"
@@ -450,7 +453,16 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
         printHelp();
         return 0;
     }
-    if (cmd == "start") return cli::runStart();
+    if (cmd == "start") {
+        std::optional<bool> launchAtLogin;
+        for (size_t i = 2; i < args.size(); ++i) {
+            if (args[i] == "--autostart") launchAtLogin = true;
+            else if (args[i] == "--no-autostart") launchAtLogin = false;
+            else if (args[i] == "--headless") continue;
+            else return fail("Usage: tailremote start [--headless] [--autostart|--no-autostart]");
+        }
+        return cli::runStart(launchAtLogin);
+    }
     if (cmd == "stop") return cli::runStop();
     if (cmd == "url") return runUrl();
     if (cmd == "status") return cli::runStatus();

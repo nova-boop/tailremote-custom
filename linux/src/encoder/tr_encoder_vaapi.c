@@ -311,6 +311,18 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
+    const char *vendor = enc->libs.vaQueryVendorString
+        ? enc->libs.vaQueryVendorString(enc->dpy)
+        : NULL;
+    if (!tr_vaapi_encoder_vendor_supported(vendor)) {
+        fprintf(stderr,
+                "[vaapi] legacy Intel i965 encoder is disabled because its context initialization can abort; "
+                "falling back to software encoding\n");
+        tr_vaapi_destroy(enc);
+        return NULL;
+    }
+    enc->is_intel_ihd = (vendor && strstr(vendor, "iHD") != NULL);
+
     uint32_t max_pic_w = 0;
     uint32_t max_pic_h = 0;
     VAConfigAttrib dim_attribs[2];
@@ -327,11 +339,6 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
             max_pic_h = dim_attribs[1].value;
         }
     }
-
-    const char *vendor = enc->libs.vaQueryVendorString
-        ? enc->libs.vaQueryVendorString(enc->dpy)
-        : NULL;
-    enc->is_intel_ihd = (vendor && strstr(vendor, "iHD") != NULL);
 
     if (enc->codec == TR_CODEC_HEVC) {
         VAConfigAttrib hevc_attribs[2];

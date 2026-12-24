@@ -153,6 +153,7 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         uint32_t max_bitrate_bps = 0;
         int capture_fps = 0;
         double total_encode_sec = 0.0;
+        tr_encoder_quality_info_t quality = {0};
 
         pthread_mutex_lock(&s->media_mu);
         memcpy(backend, s->backend, sizeof(backend));
@@ -163,6 +164,7 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         max_bitrate_bps = s->max_bitrate_bps;
         capture_fps = s->fps;
         total_encode_sec = s->total_encode_sec;
+        quality = s->encoder_quality;
         memcpy(last_error, s->last_error, sizeof(last_error));
         last_error[sizeof(last_error) - 1] = '\0';
         pthread_mutex_unlock(&s->media_mu);
@@ -171,6 +173,16 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         tr_jb_init(&jb, 512);
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "encoderImplementation", backend[0] ? backend : "vaapi");
+        tr_jb_kv_uint(&jb, "nvencPresetRequested", s->nvenc_preset);
+        tr_jb_kv_uint(&jb, "nvencPresetEffective", quality.preset_effective);
+        tr_jb_kv_bool(&jb, "nvencPresetFallback", quality.preset_fallback);
+        tr_jb_kv_bool(&jb, "nvencPresetApplied", backend[0] != '\0' && strncmp(backend, "nvenc", 5) == 0);
+        tr_jb_kv_int(&jb, "hevcChromaModeRequested", s->hevc_chroma_mode_requested);
+        tr_jb_kv_int(&jb, "hevcChromaModeEffective", quality.chroma_mode_effective);
+        tr_jb_kv_bool(&jb, "hevcChromaFallback", quality.chroma_fallback);
+        tr_jb_kv_str(&jb, "chromaFormat", backend[0] != '\0' && strncmp(backend, "nvenc", 5) == 0
+            ? (quality.chroma_mode_effective == 1 ? "4:4:4" : "4:2:0") : "not_nvenc_or_unavailable");
+        tr_jb_kv_int(&jb, "bitDepth", quality.chroma_mode_effective == 2 ? 10 : 8);
         tr_jb_kv_bool(&jb, "powerEfficientEncoder", true);
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
         tr_jb_kv_uint(&jb, "frameWidth", frame_width);

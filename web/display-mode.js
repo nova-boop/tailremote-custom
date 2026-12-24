@@ -130,6 +130,15 @@ export function displayModeControls(content, id, onChange, initialHost) {
   const modeActions = box.querySelector('.modeActions');
   const virtual = box.querySelector('[data-virtual]');
   const message = box.querySelector('[data-message]');
+  const virtualResolutionField = document.createElement('div');
+  virtualResolutionField.className = 'field';
+  const virtualResolutionLabel = document.createElement('span');
+  virtualResolutionLabel.textContent = t('mode.virtualResolution');
+  const virtualResolutionSelect = document.createElement('select');
+  virtualResolutionSelect.setAttribute('aria-label', t('mode.virtualResolution'));
+  const virtualResolutions = [[1280, 720], [1600, 900], [1920, 1080], [2560, 1440], [2560, 1600], [3840, 2160]];
+  virtualResolutionField.append(virtualResolutionLabel, virtualResolutionSelect);
+  box.append(virtualResolutionField);
   const path = '/api/displays/' + encodeURIComponent(id) + '/mode';
   const controller = new AbortController();
   const active = () => !controller.signal.aborted && box.isConnected;
@@ -167,6 +176,18 @@ export function displayModeControls(content, id, onChange, initialHost) {
     const noPhysicalModes = !display.isVirtual && Array.isArray(display.modes) && display.modes.length === 0;
     box.hidden = noPhysicalModes;
     if (noPhysicalModes) return;
+    const supportsVirtualResolutionPicker = display.isVirtual && initialHost?.platform === 'linux';
+    virtualResolutionField.hidden = !supportsVirtualResolutionPicker;
+    if (supportsVirtualResolutionPicker) {
+      const options = [...virtualResolutions];
+      if (!options.some(([w, h]) => w === display.width && h === display.height)) options.unshift([display.width, display.height]);
+      virtualResolutionSelect.replaceChildren(...options.map(([w, h]) => {
+        const option = new Option(`${w} × ${h}`);
+        option.value = `${w}x${h}`;
+        return option;
+      }));
+      virtualResolutionSelect.value = `${display.width}x${display.height}`;
+    }
     const matched =
       display.width === width &&
       display.height === height &&
@@ -230,6 +251,8 @@ export function displayModeControls(content, id, onChange, initialHost) {
       const body =
         action === 'restore'
           ? { restore: true }
+          : action === 'custom'
+            ? { width: nextScale.width, height: nextScale.height }
           : action === 'scale'
             ? { width: display.width, height: display.height, hiDPI: nextScale === '2' }
             : target();
@@ -258,6 +281,10 @@ export function displayModeControls(content, id, onChange, initialHost) {
   match.onclick = () => apply('match');
   restore.onclick = () => apply('restore');
   virtual.onclick = () => apply('virtual');
+  virtualResolutionSelect.onchange = () => {
+    const match = /^(\d+)x(\d+)$/.exec(virtualResolutionSelect.value);
+    if (match) apply('custom', { width: Number(match[1]), height: Number(match[2]) });
+  };
   for (const button of scaleButtons) {
     button.onclick = () => {
       const next = button.dataset.scale;

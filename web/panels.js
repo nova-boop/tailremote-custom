@@ -337,7 +337,7 @@ export function installPanels({
         }
         setDisplay(updated);
         refreshBadges();
-        if (!touchViewer && getPrefs() && (applied || resized)) zoom.setViewMode(getPrefs().view);
+        if (getPrefs() && (applied || resized)) zoom.setViewMode?.(getPrefs().view);
         if (listBox.isConnected) {
           const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
           if (activeMeta) activeMeta.textContent = formatDisplayMeta(updated);
@@ -359,29 +359,27 @@ export function installPanels({
       if (activeMeta) activeMeta.textContent = formatDisplayMeta(updated);
       if (!modeHost?.querySelector('fieldset:disabled')) renderModeControls(getHost());
     };
-    if (!touchViewer || showModes) {
+    {
       content.append(el('div', null, 'panelDivider'));
 
       const controlsBox = el('div', null, 'controlsSection');
       content.append(controlsBox);
-      if (!touchViewer) {
-        segmentedField(
-          controlsBox,
-          t('panel.scale'),
-          [
-            ['fit', t('panel.fit')],
-            ['actual', t('panel.actual')],
-          ],
-          zoom.viewMode,
-          (mode) => {
-            const prefs = getPrefs();
-            if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
-            prefs.view = mode;
-            save();
-            zoom.setViewMode(mode);
-          },
-        );
-      }
+      segmentedField(
+        controlsBox,
+        t('panel.scale'),
+        [
+          ['fit', t('panel.fit')],
+          ['actual', t('panel.actual')],
+        ],
+        zoom.viewMode || getPrefs()?.view || 'fit',
+        (mode) => {
+          const prefs = getPrefs();
+          if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
+          prefs.view = mode;
+          save();
+          zoom.setViewMode?.(mode);
+        },
+      );
       if (showModes) {
         modeHost = el('div', null, 'modeHost');
         controlsBox.append(modeHost);
@@ -419,7 +417,7 @@ export function installPanels({
     if (displayChanged) {
       setDisplay(latestDisplay);
       refreshBadges();
-      if (!touchViewer && resized && getPrefs()) zoom.setViewMode(getPrefs().view);
+      if (resized && getPrefs()) zoom.setViewMode?.(getPrefs().view);
     }
     if (listSignature(latestHost) !== initialSignature) {
       renderDisplayList(latestHost);
@@ -465,6 +463,7 @@ export function installPanels({
     const currentPrefs = getPrefs();
     if (!currentPrefs) return;
     currentPrefs.dataSaver = Boolean(enabled);
+    currentPrefs.maxBitrateMbps = enabled ? 3 : null;
     const mode = streamMode(currentPrefs);
     currentPrefs.fps = mode.fps;
     save();
@@ -481,6 +480,18 @@ export function installPanels({
       updateBitrate: true,
       maxBitrateMbps: mode.maxBitrateMbps,
     });
+  }
+
+  function setMaxBitrate(value) {
+    const currentPrefs = getPrefs();
+    if (!currentPrefs) return;
+    currentPrefs.maxBitrateMbps = value;
+    currentPrefs.dataSaver = false;
+    const mode = streamMode(currentPrefs);
+    save();
+    refreshBadges();
+    syncDataSaverUi?.(false);
+    updateLiveStream({ fps: mode.fps, updateBitrate: true, maxBitrateMbps: mode.maxBitrateMbps });
   }
 
   $('qualityButton').onclick = () => {
@@ -500,6 +511,7 @@ export function installPanels({
       codecName,
       preference,
       setDataSaver,
+      setMaxBitrate,
       refreshHud,
       subscribeRtcStats,
       getLatestRtcStats,

@@ -1,4 +1,4 @@
-export const I18N_VERSION = '7b5fcc04e517';
+export const I18N_VERSION = '2f924700d088';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -78,6 +78,45 @@ const EN_DICT = {
   "toolbar.stream": "Stream",
   "toolbar.streamTitle": "Stream & connection",
   "toolbar.sound": "Sound",
+  "files.open": "Files",
+  "files.close": "Close",
+  "files.localAria": "Local files",
+  "files.remoteAria": "Remote files",
+  "files.title": "File transfer",
+  "files.local": "Local",
+  "files.remote": "Remote",
+  "files.choose": "Choose files",
+  "files.chooseFolder": "Open folder",
+  "files.parent": "Parent",
+  "files.refresh": "Refresh",
+  "files.newFolder": "New folder",
+  "files.upload": "Upload selected →",
+  "files.download": "← Download selected",
+  "files.noFolder": "Choose local files or a folder",
+  "files.folder": "Folder",
+  "files.file": "File",
+  "files.empty": "This folder is empty.",
+  "files.localReadError": "Could not read this local folder.",
+  "files.remoteReadError": "Could not read the remote folder.",
+  "files.folderName": "New folder name",
+  "files.folderPickerUnsupported": "Choose files with the browser picker.",
+  "files.uploading": "Uploading",
+  "files.downloading": "Downloading",
+  "files.transferQueueAria": "File transfer progress",
+  "files.transferQueueTitle": "Transfers ({count})",
+  "files.remotePath": "Remote path (press Enter to open)",
+  "files.cancelTransfer": "Cancel transfer",
+  "files.transferCancelled": "Cancelled",
+  "files.cancelling": "Cancelling…",
+  "files.downloadSaving": "Saving file…",
+  "files.uploadQueueAria": "Upload progress",
+  "files.uploadQueueTitle": "Uploads ({count})",
+  "files.uploadQueued": "Waiting",
+  "files.uploadPercent": "{percent}% · {done} / {total}",
+  "files.uploadComplete": "Upload complete.",
+  "files.uploadFailed": "Upload failed.",
+  "files.downloadComplete": "Download complete.",
+  "files.downloadFailed": "Download failed.",
   "toolbar.mute": "Mute remote sound",
   "toolbar.unmute": "Unmute remote sound",
   "toolbar.mouse": "Mouse",
@@ -86,6 +125,11 @@ const EN_DICT = {
   "toolbar.fullscreen": "Full screen",
   "toolbar.exitFullscreen": "Exit full screen",
   "toolbar.fullscreenAria": "Toggle full screen",
+  "toolbar.orientation": "Rotate",
+  "toolbar.orientationAria": "Switch display orientation",
+  "toolbar.orientationUnavailable": "The browser did not allow an orientation change. Try again in Chrome fullscreen.",
+  "toolbar.orientationFullscreenFirst": "Enter fullscreen first, then tap the orientation button to switch portrait or landscape.",
+  "toolbar.fullscreenUnavailable": "The browser did not allow fullscreen. Use the fullscreen option in the Chrome menu.",
   "toolbar.showControls": "Show controls",
   "toolbar.remoteInput": "Remote text input",
   "panel.displays": "Displays",
@@ -101,7 +145,11 @@ const EN_DICT = {
   "panel.streamMode": "Mode",
   "panel.auto": "Maxxing",
   "panel.dataSaver": "Data Saver",
+  "panel.maxBitrate": "Maximum bitrate",
   "panel.streamModeDesc": "Sharp image with best smoothness when possible. Data Saver uses less bandwidth.",
+  "panel.nvencPreset": "NVENC quality preset (reconnect required)",
+  "panel.hevcChroma": "HEVC chroma and bit depth",
+  "panel.hevcChromaDesc": "Options require the matching HEVC decoder profile. NVENC may fall back to 4:2:0 8-bit; check host stats.",
   "panel.statsHud": "Stats HUD",
   "panel.off": "Off",
   "panel.on": "On",
@@ -136,6 +184,7 @@ const EN_DICT = {
   "mode.restore": "Restore",
   "mode.useVirtual": "Use a virtual display",
   "mode.hostResolution": "Host resolution",
+  "mode.virtualResolution": "Virtual display resolution",
   "transfer.uploadFailed": "Upload failed.",
   "transfer.networkError": "Network error during upload.",
   "transfer.copiedOn": "Copied on {name}",
@@ -242,6 +291,9 @@ function resolveBaseUrl() {
   const custom = typeof globalThis !== 'undefined' ? globalThis.__TAILREMOTE_I18N_BASE__ : null;
   if (typeof custom === 'string' && custom.trim()) {
     return custom.trim().replace(/\/+$/, '');
+  }
+  if (typeof location !== 'undefined' && location.origin) {
+    return new URL('/i18n', location.origin).toString();
   }
   return DEFAULT_CDN_BASE;
 }

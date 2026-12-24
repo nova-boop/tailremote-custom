@@ -9,6 +9,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <chrono>
+#include <system_error>
+#include <shlobj.h>
 
 namespace tv::host_detail {
 namespace {
@@ -66,6 +70,125 @@ bool parseFiniteDouble(const std::string& raw, double& out) {
     return true;
 }
 
+std::optional<std::filesystem::path> remoteHome() {
+    PWSTR raw = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &raw)) || !raw) return std::nullopt;
+    std::filesystem::path path(raw);
+    CoTaskMemFree(raw);
+    std::error_code ec;
+    path = std::filesystem::canonical(path, ec);
+    if (ec || !std::filesystem::is_directory(path, ec)) return std::nullopt;
+    return path;
+}
+
+bool validRemoteLeaf(std::string_view name) {
+    if (name.empty() || name.size() > 240 || name == "." || name == ".." ||
+        name.find_first_of("/\\:") != std::string_view::npos) return false;
+    for (unsigned char c : name) if (c < 0x20 || c == 0x7f) return false;
+    return true;
+}
+
+std::optional<std::filesystem::path> remoteDirectory(const std::filesystem::path& root,
+                                                       const std::string& relative) {
+    if (relative.size() > 2048 || (!relative.empty() && (relative.front() == '/' || relative.front() == '\\')) ||
+        relative.find('\\') != std::string::npos) return std::nullopt;
+    std::filesystem::path candidate = root;
+    size_t start = 0;
+    while (start < relative.size()) {
+        size_t end = relative.find('/', start);
+        if (end == std::string::npos) end = relative.size();
+        auto segment = relative.substr(start, end - start);
+        if (segment.empty() || segment == "." || segment == "..") return std::nullopt;
+        candidate /= std::filesystem::u8path(segment);
+        start = end + 1;
+    }
+    std::error_code ec;
+    auto canonical = std::filesystem::canonical(candidate, ec);
+    if (ec || !std::filesystem::is_directory(canonical, ec)) return std::nullopt;
+    auto rootText = root.native(), pathText = canonical.native();
+    if (pathText.size() < rootText.size() || _wcsnicmp(pathText.c_str(), rootText.c_str(), rootText.size()) != 0 ||
+        (pathText.size() > rootText.size() && pathText[rootText.size()] != L'\\' && pathText[rootText.size()] != L'/')) return std::nullopt;
+    return canonical;
+}
+
+void addRemoteFilesRoute(http::Server& srv) {
+    srv.Get("/api/files/remote-list", [](const Req& r, Res& res) {
+        auto root = remoteHome();
+        auto directory = root ? remoteDirectory(*root, r.get_param_value("path")) : std::nullopt;
+        if (!directory) return replyError(res, "Remote path is not accessible.", 403);
+        auto doc = MutJsonDoc::object();
+        doc.root().set("path", r.get_param_value("path"));
+        auto entries = doc.root().addArr("entries");
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(*directory, ec), end; !ec && it != end; it.increment(ec)) {
+            auto status = it->symlink_status(ec);
+            if (ec || std::filesystem::is_symlink(status) ||
+                (!std::filesystem::is_directory(status) && !std::filesystem::is_regular_file(status))) { ec.clear(); continue; }
+            auto row = entries.pushObj();
+            row.set("name", i18n::toUtf8(it->path().filename().wstring()))
+               .set("type", std::filesystem::is_directory(status) ? "directory" : "file")
+               .set("size", std::filesystem::is_regular_file(status) ? it->file_size(ec) : uint64_t{0});
+            auto time = it->last_write_time(ec);
+            row.set("modified", ec ? int64_t{0} : std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count());
+            ec.clear();
+        }
+        reply(res, doc);
+    });
+    srv.Post("/api/files/remote-mkdir", [](const Req& r, Res& res) {
+        auto body = JsonDoc::parse(r.body);
+        const auto name = body["name"].str();
+        auto root = remoteHome();
+        auto directory = root ? remoteDirectory(*root, body["path"].str()) : std::nullopt;
+        if (!validRemoteLeaf(name) || !directory) return replyError(res, "Invalid remote directory name or path.", 400);
+        if (!CreateDirectoryW((*directory / std::filesystem::u8path(name)).c_str(), nullptr))
+            return replyError(res, "Could not create remote directory.", GetLastError() == ERROR_ALREADY_EXISTS ? 409 : 500);
+        auto doc = MutJsonDoc::object(); doc.root().set("ok", true); reply(res, doc);
+    });
+    srv.Get("/api/files/remote-download", [](const Req& r, Res& res) {
+        auto root = remoteHome();
+        std::string relative = r.get_param_value("path");
+        auto slash = relative.find_last_of('/');
+        std::string parent = slash == std::string::npos ? "" : relative.substr(0, slash);
+        std::string name = slash == std::string::npos ? relative : relative.substr(slash + 1);
+        auto directory = root ? remoteDirectory(*root, parent) : std::nullopt;
+        if (!validRemoteLeaf(name) || !directory) return replyError(res, "Remote file is not accessible.", 404);
+        auto target = *directory / std::filesystem::u8path(name);
+        std::error_code ec;
+        auto st = std::filesystem::symlink_status(target, ec);
+        if (ec || !std::filesystem::is_regular_file(st)) return replyError(res, "Remote file is not accessible.", 404);
+        HANDLE h = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE || !res.file(h, "application/octet-stream")) {
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            return replyError(res, "Remote file is not accessible.", 404);
+        }
+        res.set_header("Content-Disposition", "attachment; filename=\"download\"");
+    });
+    srv.Post("/api/files/remote-upload", [](const Req& r, Res& res, const http::ContentReader& reader) {
+        auto root = remoteHome();
+        auto directory = root ? remoteDirectory(*root, r.get_param_value("path")) : std::nullopt;
+        const std::string name = r.get_param_value("name");
+        if (!validRemoteLeaf(name) || !directory) return replyError(res, "Invalid remote upload destination.", 400);
+        auto target = *directory / std::filesystem::u8path(name);
+        HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return replyError(res, "Could not create remote file.", GetLastError() == ERROR_FILE_EXISTS ? 409 : 500);
+        bool ok = reader([&](const char* data, size_t len) {
+            size_t offset = 0;
+            while (offset < len) {
+                DWORD written = 0;
+                DWORD chunk = static_cast<DWORD>(std::min<size_t>(len - offset, 1u << 20));
+                if (!WriteFile(h, data + offset, chunk, &written, nullptr) || written == 0) return false;
+                offset += written;
+            }
+            return true;
+        });
+        CloseHandle(h);
+        if (!ok) { DeleteFileW(target.c_str()); return replyError(res, "Remote upload failed.", 500); }
+        auto doc = MutJsonDoc::object(); doc.root().set("ok", true); reply(res, doc);
+    });
+}
+
 RECT resolveDisplayBounds(const std::string& displayId) {
     auto list = displays();
     if (!displayId.empty()) {
@@ -82,6 +205,7 @@ RECT resolveDisplayBounds(const std::string& displayId) {
 } // namespace
 
 void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
+    addRemoteFilesRoute(srv);
     auto& test = state.test;
     auto& local = state.local;
     auto& available = state.available;

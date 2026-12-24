@@ -164,30 +164,41 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    /* Fetch ultra-low-latency preset config (P1, fallback P2) */
-    NV_ENC_GUID preset_guid = NV_ENC_PRESET_P1_GUID;
+    /* Fetch user-selected preset, falling back toward P1 on older drivers. */
+    const NV_ENC_GUID *presets[] = { &NV_ENC_PRESET_P1_GUID, &NV_ENC_PRESET_P2_GUID,
+        &NV_ENC_PRESET_P3_GUID, &NV_ENC_PRESET_P4_GUID, &NV_ENC_PRESET_P5_GUID,
+        &NV_ENC_PRESET_P6_GUID, &NV_ENC_PRESET_P7_GUID };
+    unsigned requested = cfg->nvenc_preset >= 1 && cfg->nvenc_preset <= 7 ? cfg->nvenc_preset - 1u : 0u;
+    enc->preset_requested = (uint8_t)(requested + 1u);
+    NV_ENC_GUID preset_guid = *presets[requested];
     NV_ENC_PRESET_CONFIG preset_cfg;
     memset(&preset_cfg, 0, sizeof(preset_cfg));
     preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
     preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
 
-    st = enc->libs.fn.nvEncGetEncodePresetConfigEx(
-        enc->nv_enc, codec_guid, preset_guid,
-        NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &preset_cfg);
-    if (st != NV_ENC_SUCCESS) {
-        preset_guid = NV_ENC_PRESET_P2_GUID;
-        memset(&preset_cfg, 0, sizeof(preset_cfg));
-        preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
-        preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
+    for (int index = (int)requested; index >= 0; --index) {
         st = enc->libs.fn.nvEncGetEncodePresetConfigEx(
             enc->nv_enc, codec_guid, preset_guid,
             NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &preset_cfg);
-        if (st != NV_ENC_SUCCESS) {
-            fprintf(stderr, "[nvenc] nvEncGetEncodePresetConfigEx failed: %d\n", (int)st);
+        if (st == NV_ENC_SUCCESS) break;
+        if (index == 0) {
+            fprintf(stderr, "[nvenc] no supported preset found\n");
             tr_nvenc_destroy(enc);
             return NULL;
         }
+        preset_guid = *presets[index - 1];
+        memset(&preset_cfg, 0, sizeof(preset_cfg));
+        preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
+        preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
     }
+    enc->preset_effective = (uint8_t)(requested + 1u);
+    for (unsigned i = 0; i < 7; ++i) {
+        if (memcmp(&preset_guid, presets[i], sizeof(preset_guid)) == 0) {
+            enc->preset_effective = (uint8_t)(i + 1u);
+            break;
+        }
+    }
+    enc->preset_fallback = enc->preset_effective != enc->preset_requested;
 
     enc->enc_cfg                  = preset_cfg.presetCfg;
     enc->enc_cfg.version          = NV_ENC_CONFIG_VER;
@@ -209,14 +220,17 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 1;
 
     if (cfg->codec == TR_CODEC_HEVC) {
-        enc->enc_cfg.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        uint8_t requested_chroma = cfg->hevc_chroma_mode <= 2 ? cfg->hevc_chroma_mode : 0;
+        enc->chroma_mode_effective = requested_chroma;
+        enc->enc_cfg.profileGUID = requested_chroma == 1 ? NV_ENC_HEVC_PROFILE_FREXT_GUID :
+            (requested_chroma == 2 ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID);
         NV_ENC_CONFIG_HEVC *hevc = &enc->enc_cfg.encodeCodecConfig.hevcConfig;
         hevc->level               = NV_ENC_LEVEL_AUTOSELECT;
         hevc->idrPeriod           = NVENC_INFINITE_GOPLENGTH;
         hevc->repeatSPSPPS        = 1;
         hevc->disableSPSPPS       = 0;
-        hevc->chromaFormatIDC     = 1; /* YUV 4:2:0 */
-        hevc->pixelBitDepthMinus8 = 0; /* 8-bit */
+        hevc->chromaFormatIDC     = requested_chroma == 1 ? 3 : 1;
+        hevc->pixelBitDepthMinus8 = requested_chroma == 2 ? 2 : 0;
         hevc->sliceMode           = 0;
         hevc->sliceModeData       = 0;
         hevc->hevcVUIParameters.videoSignalTypePresentFlag   = 1;
@@ -275,6 +289,16 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->init_params.tuningInfo        = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 
     st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    if (st != NV_ENC_SUCCESS && cfg->codec == TR_CODEC_HEVC && enc->chroma_mode_effective != 0) {
+        enc->chroma_fallback = true;
+        enc->chroma_mode_effective = 0;
+        enc->enc_cfg.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        NV_ENC_CONFIG_HEVC *hevc = &enc->enc_cfg.encodeCodecConfig.hevcConfig;
+        hevc->chromaFormatIDC = 1;
+        hevc->pixelBitDepthMinus8 = 0;
+        enc->init_params.encodeConfig = &enc->enc_cfg;
+        st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    }
     if (st != NV_ENC_SUCCESS) {
         const char *err = enc->libs.fn.nvEncGetLastErrorString
             ? enc->libs.fn.nvEncGetLastErrorString(enc->nv_enc)
@@ -554,4 +578,16 @@ int tr_nvenc_set_bitrate(void *ctx_ptr, uint32_t bitrate_bps) {
 const char *tr_nvenc_backend_name(const void *ctx_ptr) {
     const tr_nvenc_ctx_t *enc = (const tr_nvenc_ctx_t *)ctx_ptr;
     return enc ? enc->backend_tag : "nvenc";
+}
+
+void tr_nvenc_quality_info(const void *ctx_ptr, tr_encoder_quality_info_t *out) {
+    const tr_nvenc_ctx_t *enc = (const tr_nvenc_ctx_t *)ctx_ptr;
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!enc) return;
+    out->preset_requested = enc->preset_requested;
+    out->preset_effective = enc->preset_effective;
+    out->chroma_mode_effective = enc->chroma_mode_effective;
+    out->preset_fallback = enc->preset_fallback;
+    out->chroma_fallback = enc->chroma_fallback;
 }

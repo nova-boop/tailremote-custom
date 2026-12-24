@@ -440,9 +440,120 @@ actor HostHTTPServer {
         )
     }
 
+    private nonisolated func remoteDirectory(_ relative: String) -> URL? {
+        guard !relative.hasPrefix("/"), !relative.contains("\\"), relative.utf8.count <= 2048 else { return nil }
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }) else { return nil }
+        let root = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        let candidate = parts.reduce(root) { $0.appendingPathComponent($1, isDirectory: true) }.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = root.path.hasSuffix("/") ? String(root.path.dropLast()) : root.path
+        guard candidate.path == rootPath || candidate.path.hasPrefix(rootPath + "/"),
+              remoteLstatMode(candidate.path) == S_IFDIR else { return nil }
+        return candidate
+    }
+
+    private nonisolated func remoteLstatMode(_ path: String) -> mode_t? {
+        var info = stat()
+        guard Darwin.lstat(path, &info) == 0 else { return nil }
+        return info.st_mode & S_IFMT
+    }
+
+    private nonisolated func handleRemoteList(_ request: HTTPRequest) -> HostResponse {
+        let relative = request.query["path"] ?? ""
+        guard let directory = remoteDirectory(relative),
+              let urls = try? FileManager.default.contentsOfDirectory(at: directory,
+                  includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey],
+                  options: [.skipsHiddenFiles]) else {
+            return .error("Remote path is not accessible.", status: 403)
+        }
+        let entries: [[String: Any]] = urls.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]),
+                  values.isSymbolicLink != true,
+                  values.isDirectory == true || values.isDirectory == false else { return nil }
+            return ["name": url.lastPathComponent, "type": values.isDirectory == true ? "directory" : "file",
+                    "size": values.fileSize ?? 0, "modified": values.contentModificationDate?.timeIntervalSince1970 ?? 0]
+        }.sorted { String(describing: $0["type"]) == "directory" && String(describing: $1["type"]) != "directory" ||
+                   String(describing: $0["type"]) == String(describing: $1["type"]) && String(describing: $0["name"]) < String(describing: $1["name"]) }
+        return (try? .json(["path": relative, "entries": entries])) ?? .error("Could not list remote directory.", status: 500)
+    }
+
+    private nonisolated func handleRemoteMkdir(_ request: HTTPRequest) async -> HostResponse {
+        do {
+            let body = try await request.readBodyData(maxBytes: 4096)
+            guard let object = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let name = object["name"] as? String,
+                  let path = object["path"] as? String,
+                  !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
+                  !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+                  let directory = remoteDirectory(path) else {
+                return .error("Invalid remote directory name or path.", status: 400)
+            }
+            let target = directory.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+            return try .json(["ok": true])
+        } catch {
+            return .error(error.localizedDescription, status: 400)
+        }
+    }
+
+    private nonisolated func handleRemoteDownload(_ request: HTTPRequest) async -> HostResponse {
+        guard let relative = request.query["path"], !relative.isEmpty,
+              !relative.split(separator: "/").contains(".."),
+              let directory = remoteDirectory(String(relative.split(separator: "/").dropLast().joined(separator: "/"))),
+              let name = relative.split(separator: "/").last.map(String.init),
+              !name.contains("\\"), !name.contains(":") else {
+            return .error("Remote file is not accessible.", status: 404)
+        }
+        let target = directory.appendingPathComponent(name)
+        let rootPath = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL.path
+        guard remoteLstatMode(target.path) == S_IFREG,
+              target.resolvingSymlinksInPath().path.hasPrefix(rootPath + "/"),
+              let body = try? await HTTPFileIO.run({ try HTTPFileBody(url: target) }) else {
+            return .error("Remote file is not accessible.", status: 404)
+        }
+        let fallback = name.map { $0.isASCII && $0 != "\"" ? $0 : "_" }
+        let asciiName = String(fallback)
+        return HostResponse(status: 200,
+            headers: ["content-type": "application/octet-stream", "cache-control": "no-store",
+                      "content-disposition": "attachment; filename=\"\(asciiName)\""] ,
+            file: body)
+    }
+
+    private nonisolated func handleRemoteUpload(_ request: HTTPRequest) async -> HostResponse {
+        guard let name = request.query["name"], !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains(":"),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              let directory = remoteDirectory(request.query["path"] ?? "") else {
+            return .error("Invalid remote upload destination.", status: 400)
+        }
+        let target = directory.appendingPathComponent(name)
+        let fd = Darwin.open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else {
+            return .error("Could not create remote file.", status: 409)
+        }
+        let fileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            while let chunk = try await request.nextBodyChunk() {
+                try await pacer.pace(bytes: chunk.count)
+                try await HTTPFileIO.run { try fileHandle.write(contentsOf: chunk) }
+            }
+            try await HTTPFileIO.run { try fileHandle.close() }
+            return try .json(["ok": true])
+        } catch {
+            try? await HTTPFileIO.run { try? fileHandle.close(); try? FileManager.default.removeItem(at: target) }
+            return .error(error.localizedDescription, status: 500)
+        }
+    }
+
     private static func staticResource(for path: String) -> (file: String, mime: String)? {
         if path == "/" || path.hasPrefix("/display/") {
             return ("index.html", "text/html; charset=utf-8")
+        }
+        if path.hasPrefix("/i18n/") {
+            let locale = String(path.dropFirst("/i18n/".count))
+            let supported = Set(["zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es", "pt"])
+            guard supported.contains(locale) else { return nil }
+            return ("i18n/\(locale).json", "application/json; charset=utf-8")
         }
         // The bundle ships flat, read-only web assets.
         let file = String(path.dropFirst())
@@ -481,6 +592,16 @@ actor HostHTTPServer {
     }
 
     func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
+        if request.path == "/api/files/remote-list" && request.method == "GET" { return handleRemoteList(request) }
+        if request.path == "/api/files/remote-download" && request.method == "GET" { return await handleRemoteDownload(request) }
+        if request.path == "/api/files/remote-mkdir" && request.method == "POST" {
+            guard originMatches(request.headers["origin"], expected: origin) else { return .error("Open this action from TailRemote.", status: 403) }
+            return await handleRemoteMkdir(request)
+        }
+        if request.path == "/api/files/remote-upload" && request.method == "POST" {
+            guard originMatches(request.headers["origin"], expected: origin) else { return .error("Open this action from TailRemote.", status: 403) }
+            return await handleRemoteUpload(request)
+        }
         if request.path == "/api/files/upload" && request.method == "POST" {
             guard originMatches(request.headers["origin"], expected: origin) else {
                 return .error("Open this action from TailRemote.", status: 403)
